@@ -1578,11 +1578,22 @@ button:active:not(:disabled) {
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.export-pdf-btn:hover {
+.export-pdf-btn:hover:not(:disabled) {
   background: rgba(59, 130, 246, 0.14);
   border-color: rgba(59, 130, 246, 0.35);
   color: #60a5fa;
   transform: translateY(-1px);
+}
+
+.export-pdf-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.history-rows-loading {
+  opacity: 0.62;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
 }
 
 /* ==========================================

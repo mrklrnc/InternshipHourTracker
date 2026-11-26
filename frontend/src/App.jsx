@@ -1,7 +1,111 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, memo } from 'react'
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5045/api'
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '548680570260-m6gedf8u8itm7209atn1q6iqok6lvpj7.apps.googleusercontent.com'
+
+const LiveClock = memo(function LiveClock({ workStartTime, workEndTime }) {
+  const [currentTime, setCurrentTime] = useState(() => new Date())
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(new Date())
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const currentHours = currentTime.getHours()
+  const displayHours = String(currentHours % 12 || 12).padStart(2, '0')
+  const displayMinutes = String(currentTime.getMinutes()).padStart(2, '0')
+  const displaySeconds = String(currentTime.getSeconds()).padStart(2, '0')
+  const ampm = currentHours >= 12 ? 'PM' : 'AM'
+  const formattedLiveDate = currentTime.toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric'
+  })
+  const timeZoneName = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local Time'
+
+  return (
+    <section className="card live-clock-card">
+      <div className="live-clock-header">
+        <div className="live-clock-title-wrap">
+          <div className="live-clock-icon-box">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+          </div>
+          <div>
+            <h2>Live Time Clock</h2>
+            <span className="live-clock-subtitle">Synchronized real-time attendance clock</span>
+          </div>
+        </div>
+        <div className="live-clock-badge">
+          <span className="dot dot-green-pulse" />
+          <span className="live-text">LIVE</span>
+          <span className="live-tz-pill">{timeZoneName}</span>
+        </div>
+      </div>
+
+      <div className="live-clock-body">
+        <div className="live-clock-digits-container">
+          <div className="digit-unit">
+            <div className="digit-card">
+              <span className="digit-number">{displayHours}</span>
+            </div>
+            <span className="digit-caption">HOURS</span>
+          </div>
+
+          <div className="digit-separator" aria-hidden="true">
+            <span className="colon-dot" />
+            <span className="colon-dot" />
+          </div>
+
+          <div className="digit-unit">
+            <div className="digit-card">
+              <span className="digit-number">{displayMinutes}</span>
+            </div>
+            <span className="digit-caption">MINUTES</span>
+          </div>
+
+          <div className="digit-separator" aria-hidden="true">
+            <span className="colon-dot" />
+            <span className="colon-dot" />
+          </div>
+
+          <div className="digit-unit">
+            <div className="digit-card digit-card-seconds">
+              <span className="digit-number digit-seconds">{displaySeconds}</span>
+            </div>
+            <span className="digit-caption">SECONDS</span>
+          </div>
+
+          <div className="period-box">
+            <span className="period-badge">{ampm}</span>
+          </div>
+        </div>
+
+        <div className="live-clock-footer">
+          <div className="live-clock-date">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+            </svg>
+            <span>{formattedLiveDate}</span>
+          </div>
+          <div className="live-clock-meta">
+            <span className="shift-indicator">
+              Company Shift: <strong>{workStartTime || '08:00'} – {workEndTime || '17:00'}</strong>
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+})
 
 function getEstimatedCompletionShort(remainingDays) {
   const daysToAdd = Math.ceil(remainingDays || 0)
@@ -57,22 +161,20 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [isSuccess, setIsSuccess] = useState(false)
 
-  // Dashboard & Logs State
+  // Dashboard & Server-Paginated Logs State
   const [summary, setSummary] = useState(null)
   const [logs, setLogs] = useState([])
+  const [totalLogsCount, setTotalLogsCount] = useState(0)
+  const [totalPages, setTotalPages] = useState(1)
+  const [totalUserSessions, setTotalUserSessions] = useState(0)
+  const [availableYears, setAvailableYears] = useState(() => [new Date().getFullYear()])
+  const [logsLoading, setLogsLoading] = useState(false)
+  const [exportingPdf, setExportingPdf] = useState(false)
   const [expandedLogId, setExpandedLogId] = useState(null)
   const [currentPage, setCurrentPage] = useState(1)
   const LOGS_PER_PAGE = 10
-
-  // Real-time Live Clock State
-  const [currentTime, setCurrentTime] = useState(() => new Date())
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentTime(new Date())
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [])
+  const summaryLoadedForUserRef = useRef(null)
+  const fetchReqIdRef = useRef(0)
 
   // Session Type Selector: 'full' | 'half-am' | 'half-pm'
   const [sessionMode, setSessionMode] = useState('full')
@@ -239,7 +341,6 @@ export default function App() {
 
   useEffect(() => {
     if (user?.id) {
-      fetchDashboard(user.id)
       setEditFullName(user.fullName || user.username || '')
       setEditEmail(user.email || `${user.username.toLowerCase().replace(/\s+/g, '')}@university.edu`)
       setEditTargetHours(user.targetHours || 400)
@@ -250,8 +351,10 @@ export default function App() {
       setNewTargetHoursInput(user.targetHours || 400)
       setNewShiftStartInput(user.workStartTime || '08:00')
       setNewShiftEndInput(user.workEndTime || '17:00')
+    } else {
+      summaryLoadedForUserRef.current = null
     }
-  }, [user])
+  }, [user?.id])
 
   async function handleQuickSaveTarget(e) {
     if (e) e.preventDefault()
@@ -341,22 +444,96 @@ export default function App() {
       : extra
   }
 
-  async function fetchDashboard(userId) {
+  function getActiveRangeIsoBounds() {
+    if (rangeMode === 'month') {
+      const a = fromYear * 12 + fromMonth
+      const b = toYear * 12 + toMonth
+      const sMonth = a <= b ? fromMonth : toMonth
+      const sYear = a <= b ? fromYear : toYear
+      const eMonth = a <= b ? toMonth : fromMonth
+      const eYear = a <= b ? toYear : fromYear
+      return {
+        fromIso: new Date(sYear, sMonth, 1, 0, 0, 0, 0).toISOString(),
+        toIso: new Date(eYear, eMonth + 1, 0, 23, 59, 59, 999).toISOString()
+      }
+    }
+
+    if (dateFrom && dateTo) {
+      const start = new Date(`${dateFrom}T00:00:00`)
+      const end = new Date(`${dateTo}T23:59:59.999`)
+      const lo = start <= end ? start : new Date(`${dateTo}T00:00:00`)
+      const hi = start <= end ? end : new Date(`${dateFrom}T23:59:59.999`)
+      return {
+        fromIso: lo.toISOString(),
+        toIso: hi.toISOString()
+      }
+    }
+
+    return { fromIso: '', toIso: '' }
+  }
+
+  async function fetchDashboard(userId, options = {}) {
+    if (!userId) return
+    const { includeSummary = true, page = currentPage } = options
+    const reqId = ++fetchReqIdRef.current
+    setLogsLoading(true)
+
     try {
       const headers = getAuthHeaders()
-      const [sumRes, logsRes] = await Promise.all([
-        fetch(`${API_BASE}/timelogs/user/${userId}/summary`, { headers }),
-        fetch(`${API_BASE}/timelogs/user/${userId}`, { headers })
-      ])
-      if (sumRes.ok) setSummary(await sumRes.json())
-      if (logsRes.ok) {
-        const fetchedLogs = await logsRes.json()
-        setLogs(fetchedLogs)
+      const { fromIso, toIso } = getActiveRangeIsoBounds()
+      const tzOffset = new Date().getTimezoneOffset()
+
+      const params = new URLSearchParams({
+        page: String(page),
+        pageSize: String(LOGS_PER_PAGE),
+        sessionFilter: historyFilter,
+        includeSummary: String(includeSummary),
+        tzOffsetMinutes: String(tzOffset)
+      })
+      if (fromIso) params.set('from', fromIso)
+      if (toIso) params.set('to', toIso)
+
+      const res = await fetch(`${API_BASE}/timelogs/user/${userId}/paged?${params.toString()}`, { headers })
+      if (!res.ok) {
+        throw new Error('Failed to load dashboard data')
+      }
+
+      const data = await res.json()
+      if (reqId !== fetchReqIdRef.current) return
+
+      setLogs(Array.isArray(data.items) ? data.items : [])
+      setTotalLogsCount(Number(data.totalCount || 0))
+      setTotalPages(Math.max(1, Number(data.totalPages || 1)))
+      if (typeof data.totalUserSessions === 'number') {
+        setTotalUserSessions(data.totalUserSessions)
+      }
+      if (typeof data.page === 'number' && data.page !== currentPage) {
+        setCurrentPage(data.page)
+      }
+      if (Array.isArray(data.availableYears) && data.availableYears.length > 0) {
+        setAvailableYears(data.availableYears)
+      }
+      if (data.summary) {
+        setSummary(data.summary)
+        summaryLoadedForUserRef.current = userId
       }
     } catch {
-      setError('Could not connect to backend API. Make sure your C# API is running.')
+      if (reqId === fetchReqIdRef.current) {
+        setError('Could not connect to backend API. Make sure your C# API is running.')
+      }
+    } finally {
+      if (reqId === fetchReqIdRef.current) {
+        setLogsLoading(false)
+      }
     }
   }
+
+  // Fetch only the active page (10 items) whenever user, page, or filter range changes
+  useEffect(() => {
+    if (!user?.id) return
+    const needSummary = summaryLoadedForUserRef.current !== user.id
+    fetchDashboard(user.id, { includeSummary: needSummary, page: currentPage })
+  }, [user?.id, currentPage, rangeMode, fromMonth, fromYear, toMonth, toYear, dateFrom, dateTo, historyFilter])
 
   async function handleAuth(e) {
     e.preventDefault()
@@ -880,25 +1057,6 @@ export default function App() {
     }
   }
 
-  function matchesActiveRange(log) {
-    if (!log.timeIn) return false
-    const d = new Date(log.timeIn)
-    if (rangeMode === 'month') {
-      const ym = d.getFullYear() * 12 + d.getMonth()
-      const a = fromYear * 12 + fromMonth
-      const b = toYear * 12 + toMonth
-      return ym >= Math.min(a, b) && ym <= Math.max(a, b)
-    }
-    if (dateFrom && dateTo) {
-      const start = new Date(`${dateFrom}T00:00:00`)
-      const end = new Date(`${dateTo}T23:59:59.999`)
-      const lo = start <= end ? start : new Date(`${dateTo}T00:00:00`)
-      const hi = start <= end ? end : new Date(`${dateFrom}T23:59:59.999`)
-      return d >= lo && d <= hi
-    }
-    return true
-  }
-
   function getActivePeriodBadgeLabel() {
     if (rangeMode === 'month') {
       const a = fromYear * 12 + fromMonth
@@ -931,13 +1089,46 @@ export default function App() {
     return 'ALL PERIODS'
   }
 
-  function handleExportPDF() {
-    const logsForExport = logs.filter(l => {
-      if (!matchesActiveRange(l)) return false
-      if (historyFilter === 'full') return l.deductLunchBreak || (l.sessionType && l.sessionType.toLowerCase().includes('full'))
-      if (historyFilter === 'half') return !(l.deductLunchBreak || (l.sessionType && l.sessionType.toLowerCase().includes('full')))
-      return true
-    })
+  async function handleExportPDF() {
+    if (exportingPdf) return
+
+    const printWindow = window.open('', '_blank', 'width=900,height=700')
+    if (!printWindow) {
+      alert('Please allow pop-ups in your browser to export the PDF report.')
+      return
+    }
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head><title>Preparing DTR Report...</title></head>
+        <body style="font-family: 'Segoe UI', Arial, sans-serif; display:flex; align-items:center; justify-content:center; height:90vh; color:#334155;">
+          <div>Preparing your Internship DTR PDF report...</div>
+        </body>
+      </html>
+    `)
+
+    setExportingPdf(true)
+    let logsForExport = []
+    try {
+      const { fromIso, toIso } = getActiveRangeIsoBounds()
+      const params = new URLSearchParams({ sessionFilter: historyFilter })
+      if (fromIso) params.set('from', fromIso)
+      if (toIso) params.set('to', toIso)
+
+      const res = await fetch(`${API_BASE}/timelogs/user/${user.id}?${params.toString()}`, {
+        headers: getAuthHeaders()
+      })
+      if (!res.ok) throw new Error('Failed to fetch logs for export')
+      logsForExport = await res.json()
+    } catch {
+      printWindow.close()
+      setExportingPdf(false)
+      setError('Failed to load time logs for PDF export.')
+      return
+    } finally {
+      setExportingPdf(false)
+    }
 
     const sortedLogs = [...logsForExport].sort((a, b) => new Date(a.timeIn) - new Date(b.timeIn))
     const periodLabel = getActivePeriodBadgeLabel()
@@ -1082,16 +1273,11 @@ export default function App() {
               </div>
             </div>
           </div>
-        </div>
-      `
+      </div>
+        `
     }).join('')
 
-    const printWindow = window.open('', '_blank', 'width=900,height=700')
-    if (!printWindow) {
-      alert('Please allow pop-ups in your browser to export the PDF report.')
-      return
-    }
-
+    printWindow.document.open()
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
@@ -1150,9 +1336,13 @@ export default function App() {
 
   function handleLogout() {
     localStorage.removeItem('internship_user')
+    summaryLoadedForUserRef.current = null
     setUser(null)
     setSummary(null)
     setLogs([])
+    setTotalLogsCount(0)
+    setTotalPages(1)
+    setTotalUserSessions(0)
   }
 
   // ==========================================
@@ -1589,47 +1779,13 @@ export default function App() {
   const circumference = 2 * Math.PI * radius
   const strokeDashoffset = circumference - (Math.min(100, Math.max(4, pct)) / 100) * circumference
 
-  const fullLogsCount = logs.filter(l => l.deductLunchBreak || (l.sessionType && l.sessionType.toLowerCase().includes('full'))).length
-  const halfLogsCount = logs.length - fullLogsCount
-
-  // Unique Years derived from logs + current year
-  const availableYears = (() => {
-    const yrs = new Set([new Date().getFullYear()])
-    logs.forEach(l => {
-      if (l.timeIn) yrs.add(new Date(l.timeIn).getFullYear())
-    })
-    return Array.from(yrs).sort((a, b) => a - b)
-  })()
-
-  const filteredLogs = logs.filter(l => {
-    if (!matchesActiveRange(l)) return false
-    if (historyFilter === 'full') return l.deductLunchBreak || (l.sessionType && l.sessionType.toLowerCase().includes('full'))
-    if (historyFilter === 'half') return !(l.deductLunchBreak || (l.sessionType && l.sessionType.toLowerCase().includes('full')))
-    return true
-  })
-
-  const totalPages = Math.max(1, Math.ceil(filteredLogs.length / LOGS_PER_PAGE))
   const safePage = Math.min(currentPage, totalPages)
   const startIndex = (safePage - 1) * LOGS_PER_PAGE
-  const visibleLogs = filteredLogs.slice(startIndex, startIndex + LOGS_PER_PAGE)
+  const visibleLogs = logs
 
   const displayFullName = user.fullName || user.username
   const displayHandle = `@${(user.username || 'intern').toLowerCase().replace(/\s+/g, '')}`
   const displayEmail = user.email || `${(user.username || 'intern').toLowerCase().replace(/\s+/g, '')}@university.edu`
-
-  // Live Digital Clock formatters
-  const currentHours = currentTime.getHours()
-  const displayHours = String(currentHours % 12 || 12).padStart(2, '0')
-  const displayMinutes = String(currentTime.getMinutes()).padStart(2, '0')
-  const displaySeconds = String(currentTime.getSeconds()).padStart(2, '0')
-  const ampm = currentHours >= 12 ? 'PM' : 'AM'
-  const formattedLiveDate = currentTime.toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric'
-  })
-  const timeZoneName = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local Time'
 
   return (
     <div className={darkMode ? 'app-shell' : 'app-shell light-mode'}>
@@ -1735,84 +1891,8 @@ export default function App() {
               </button>
             </header>
 
-            {/* LIVE TIME CLOCK (Digital hours, minutes, seconds) */}
-            <section className="card live-clock-card">
-              <div className="live-clock-header">
-                <div className="live-clock-title-wrap">
-                  <div className="live-clock-icon-box">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="10" />
-                      <polyline points="12 6 12 12 16 14" />
-                    </svg>
-                  </div>
-                  <div>
-                    <h2>Live Time Clock</h2>
-                    <span className="live-clock-subtitle">Synchronized real-time attendance clock</span>
-                  </div>
-                </div>
-                <div className="live-clock-badge">
-                  <span className="dot dot-green-pulse" />
-                  <span className="live-text">LIVE</span>
-                  <span className="live-tz-pill">{timeZoneName}</span>
-                </div>
-              </div>
-
-              <div className="live-clock-body">
-                <div className="live-clock-digits-container">
-                  <div className="digit-unit">
-                    <div className="digit-card">
-                      <span className="digit-number">{displayHours}</span>
-                    </div>
-                    <span className="digit-caption">HOURS</span>
-                  </div>
-
-                  <div className="digit-separator" aria-hidden="true">
-                    <span className="colon-dot" />
-                    <span className="colon-dot" />
-                  </div>
-
-                  <div className="digit-unit">
-                    <div className="digit-card">
-                      <span className="digit-number">{displayMinutes}</span>
-                    </div>
-                    <span className="digit-caption">MINUTES</span>
-                  </div>
-
-                  <div className="digit-separator" aria-hidden="true">
-                    <span className="colon-dot" />
-                    <span className="colon-dot" />
-                  </div>
-
-                  <div className="digit-unit">
-                    <div className="digit-card digit-card-seconds">
-                      <span className="digit-number digit-seconds">{displaySeconds}</span>
-                    </div>
-                    <span className="digit-caption">SECONDS</span>
-                  </div>
-
-                  <div className="period-box">
-                    <span className="period-badge">{ampm}</span>
-                  </div>
-                </div>
-
-                <div className="live-clock-footer">
-                  <div className="live-clock-date">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                      <line x1="16" y1="2" x2="16" y2="6" />
-                      <line x1="8" y1="2" x2="8" y2="6" />
-                      <line x1="3" y1="10" x2="21" y2="10" />
-                    </svg>
-                    <span>{formattedLiveDate}</span>
-                  </div>
-                  <div className="live-clock-meta">
-                    <span className="shift-indicator">
-                      Company Shift: <strong>{user.workStartTime || '08:00'} – {user.workEndTime || '17:00'}</strong>
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </section>
+            {/* LIVE TIME CLOCK (Isolated component — updates every second without re-rendering App) */}
+            <LiveClock workStartTime={user.workStartTime} workEndTime={user.workEndTime} />
 
             <section className="card progress-section-card">
               <div className="section-title-action-header">
@@ -2370,6 +2450,7 @@ export default function App() {
                     type="button"
                     className="export-pdf-btn"
                     onClick={handleExportPDF}
+                    disabled={exportingPdf}
                     title="Export official DTR PDF Report"
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -2377,7 +2458,7 @@ export default function App() {
                       <polyline points="7 10 12 15 17 10" />
                       <line x1="12" y1="15" x2="12" y2="3" />
                     </svg>
-                    <span>Export PDF</span>
+                    <span>{exportingPdf ? 'Exporting...' : 'Export PDF'}</span>
                   </button>
                 </div>
               </div>
@@ -2607,13 +2688,15 @@ export default function App() {
                 </div>
               )}
 
-              {logs.length === 0 ? (
+              {logsLoading && visibleLogs.length === 0 ? (
+                <p className="empty-state">Loading time logs...</p>
+              ) : (totalUserSessions === 0 && (summary?.totalSessions ?? 0) === 0 && totalLogsCount === 0) ? (
                 <p className="empty-state">No time logs recorded yet. Start a session above!</p>
-              ) : filteredLogs.length === 0 ? (
+              ) : visibleLogs.length === 0 ? (
                 <p className="empty-state">No sessions match the selected filter criteria.</p>
               ) : (
                 <>
-                  <div className="history-rows-list">
+                  <div className={`history-rows-list ${logsLoading ? 'history-rows-loading' : ''}`}>
                     {visibleLogs.map(log => {
                       const isOpen = expandedLogId === log.id
                       const isFullDay = log.deductLunchBreak || (log.sessionType && log.sessionType.toLowerCase().includes('full'))
@@ -2788,7 +2871,7 @@ export default function App() {
                   {totalPages > 1 && (
                     <div className="pagination-bar">
                       <span className="pagination-info">
-                        Showing {startIndex + 1}–{Math.min(startIndex + LOGS_PER_PAGE, logs.length)} of {logs.length} sessions
+                        Showing {startIndex + 1}–{Math.min(startIndex + visibleLogs.length, totalLogsCount)} of {totalLogsCount} sessions
                       </span>
                       <div className="pagination-buttons">
                         <button

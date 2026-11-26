@@ -1,8 +1,10 @@
+using System.IO.Compression;
 using System.Threading.RateLimiting;
 using InternshipHoursTracker.Models;
 using InternshipHoursTracker.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.ResponseCompression;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -16,9 +18,24 @@ builder.Services.Configure<BrevoSettings>(
     builder.Configuration.GetSection("BrevoSettings"));
 
 // ==========================================
-// 2. IN-MEMORY CACHING & SERVICES
+// 2. IN-MEMORY CACHING, COMPRESSION & SERVICES
 // ==========================================
 builder.Services.AddMemoryCache();
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
+builder.Services.Configure<GzipCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
+
 builder.Services.AddSingleton<MongoDbService>();
 builder.Services.AddHttpClient<EmailService>();
 
@@ -93,6 +110,8 @@ var app = builder.Build();
 // ==========================================
 // HTTP REQUEST PIPELINE
 // ==========================================
+app.UseResponseCompression();
+
 app.MapOpenApi();
 
 app.UseCors("ProductionCors");

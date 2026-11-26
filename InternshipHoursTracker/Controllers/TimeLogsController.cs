@@ -1,7 +1,6 @@
 using System.Security.Claims;
 using InternshipHoursTracker.Models;
 using InternshipHoursTracker.Services;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -35,6 +34,61 @@ public class TimeLogsController : ControllerBase
 
         // Allow legacy sessions that haven't refreshed their JWT yet
         return true;
+    }
+
+    private static DateTime? ParseUtcQuery(string? isoValue)
+    {
+        if (string.IsNullOrWhiteSpace(isoValue)) return null;
+        return DateTimeOffset.TryParse(isoValue, out var dto) ? dto.UtcDateTime : null;
+    }
+
+    private static List<int> BuildAvailableYears(UserSummaryStats stats, int? tzOffsetMinutes)
+    {
+        var offset = TimeSpan.FromMinutes(tzOffsetMinutes.HasValue ? -tzOffsetMinutes.Value : 480);
+        int currentLocalYear = DateTime.UtcNow.Add(offset).Year;
+        var years = new HashSet<int>(stats.UtcYears) { currentLocalYear };
+
+        if (stats.MinTimeInUtc.HasValue)
+        {
+            years.Add(stats.MinTimeInUtc.Value.Add(offset).Year);
+        }
+
+        if (stats.MaxTimeInUtc.HasValue)
+        {
+            years.Add(stats.MaxTimeInUtc.Value.Add(offset).Year);
+        }
+
+        return years.OrderBy(y => y).ToList();
+    }
+
+    private static object BuildSummaryObject(User user, UserSummaryStats stats)
+    {
+        var activeLog = stats.ActiveTimeLog;
+        double totalHoursLogged = stats.TotalHoursLogged;
+        double remainingHours = Math.Round(Math.Max(0, user.TargetHours - totalHoursLogged), 2);
+        double remainingDays = Math.Round(remainingHours / 8.0, 1);
+        double completedDays = Math.Round(totalHoursLogged / 8.0, 1);
+        double progressPercentage = user.TargetHours > 0
+            ? Math.Round(Math.Min(100, (totalHoursLogged / user.TargetHours) * 100), 2)
+            : 0;
+
+        bool isOnLunch = activeLog is not null && activeLog.AmTimeOut is not null && activeLog.PmTimeIn is null;
+
+        return new
+        {
+            userId = user.Id,
+            username = user.Username,
+            targetHours = user.TargetHours,
+            totalHoursLogged,
+            remainingHours,
+            remainingDays,
+            completedDays,
+            progressPercentage,
+            isCurrentlyClockedIn = activeLog is not null,
+            isOnLunch,
+            activeTimeLog = activeLog,
+            totalSessions = stats.TotalSessions
+        };
     }
 
     // ==========================================
@@ -123,14 +177,93 @@ public class TimeLogsController : ControllerBase
     }
 
     // GET: api/timelogs/user/{userId}
+    // Supports optional date/session filter params for on-demand PDF Export
     [HttpGet("user/{userId:length(24)}")]
-    public async Task<ActionResult<List<TimeLog>>> GetByUserId(string userId)
+    public async Task<ActionResult<List<TimeLog>>> GetByUserId(
+        string userId,
+        [FromQuery] string? from = null,
+        [FromQuery] string? to = null,
+        [FromQuery] string? sessionFilter = null)
     {
         if (!IsAuthorizedOwner(userId))
             return Forbid();
 
-        var logs = await _mongoDbService.GetTimeLogsByUserIdAsync(userId);
+        var fromUtc = ParseUtcQuery(from);
+        var toUtc = ParseUtcQuery(to);
+
+        var logs = await _mongoDbService.GetTimeLogsFilteredAsync(userId, fromUtc, toUtc, sessionFilter);
         return Ok(logs);
+    }
+
+    // GET: api/timelogs/user/{userId}/paged
+    [HttpGet("user/{userId:length(24)}/paged")]
+    public async Task<ActionResult> GetPagedByUserId(
+        string userId,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? from = null,
+        [FromQuery] string? to = null,
+        [FromQuery] string? sessionFilter = "all",
+        [FromQuery] bool includeSummary = true,
+        [FromQuery] int? tzOffsetMinutes = null)
+    {
+        if (!IsAuthorizedOwner(userId))
+            return Forbid();
+
+        var fromUtc = ParseUtcQuery(from);
+        var toUtc = ParseUtcQuery(to);
+
+        var pagedTask = _mongoDbService.GetTimeLogsPagedAsync(
+            userId,
+            page,
+            pageSize,
+            fromUtc,
+            toUtc,
+            sessionFilter);
+
+        var statsTask = _mongoDbService.GetUserSummaryStatsAsync(userId);
+
+        if (includeSummary)
+        {
+            var userTask = _mongoDbService.GetUserByIdAsync(userId);
+            await Task.WhenAll(pagedTask, statsTask, userTask);
+
+            var user = userTask.Result;
+            if (user is null)
+                return NotFound(new { message = "User not found." });
+
+            var paged = pagedTask.Result;
+            var stats = statsTask.Result;
+
+            return Ok(new
+            {
+                items = paged.Items,
+                totalCount = paged.TotalCount,
+                page = paged.Page,
+                pageSize = paged.PageSize,
+                totalPages = paged.TotalPages,
+                totalUserSessions = stats.TotalSessions,
+                availableYears = BuildAvailableYears(stats, tzOffsetMinutes),
+                summary = BuildSummaryObject(user, stats)
+            });
+        }
+        else
+        {
+            await Task.WhenAll(pagedTask, statsTask);
+            var paged = pagedTask.Result;
+            var stats = statsTask.Result;
+
+            return Ok(new
+            {
+                items = paged.Items,
+                totalCount = paged.TotalCount,
+                page = paged.Page,
+                pageSize = paged.PageSize,
+                totalPages = paged.TotalPages,
+                totalUserSessions = stats.TotalSessions,
+                availableYears = BuildAvailableYears(stats, tzOffsetMinutes)
+            });
+        }
     }
 
     // GET: api/timelogs/user/{userId}/summary
@@ -140,38 +273,15 @@ public class TimeLogsController : ControllerBase
         if (!IsAuthorizedOwner(userId))
             return Forbid();
 
-        var user = await _mongoDbService.GetUserByIdAsync(userId);
+        var userTask = _mongoDbService.GetUserByIdAsync(userId);
+        var statsTask = _mongoDbService.GetUserSummaryStatsAsync(userId);
+        await Task.WhenAll(userTask, statsTask);
+
+        var user = userTask.Result;
         if (user is null)
             return NotFound(new { message = "User not found." });
 
-        var logs = await _mongoDbService.GetTimeLogsByUserIdAsync(userId);
-        var activeLog = logs.FirstOrDefault(l => l.TimeOut == null);
-
-        double totalHoursLogged = Math.Round(logs.Sum(l => l.HoursLogged), 2);
-        double remainingHours = Math.Round(Math.Max(0, user.TargetHours - totalHoursLogged), 2);
-        double remainingDays = Math.Round(remainingHours / 8.0, 1);
-        double completedDays = Math.Round(totalHoursLogged / 8.0, 1);
-        double progressPercentage = user.TargetHours > 0
-            ? Math.Round(Math.Min(100, (totalHoursLogged / user.TargetHours) * 100), 2)
-            : 0;
-
-        bool isOnLunch = activeLog is not null && activeLog.AmTimeOut is not null && activeLog.PmTimeIn is null;
-
-        return Ok(new
-        {
-            userId = user.Id,
-            username = user.Username,
-            targetHours = user.TargetHours,
-            totalHoursLogged,
-            remainingHours,
-            remainingDays,
-            completedDays,
-            progressPercentage,
-            isCurrentlyClockedIn = activeLog is not null,
-            isOnLunch,
-            activeTimeLog = activeLog,
-            totalSessions = logs.Count
-        });
+        return Ok(BuildSummaryObject(user, statsTask.Result));
     }
 
     // POST: api/timelogs/time-in/{userId}
