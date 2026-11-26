@@ -91,6 +91,10 @@ InternshipHoursTracker/
 | Variable | Description |
 | :--- | :--- |
 | `VITE_API_URL` | Deployed Render backend API URL (e.g., `https://your-api.onrender.com/api`) |
+| `VITE_SITE_URL` | *(Optional)* Canonical production site URL (defaults to `https://internship-hour-tracker.vercel.app`) |
+| `VITE_GOOGLE_CLIENT_ID` | *(Optional)* Google OAuth 2.0 Web Client ID for Google Sign-In |
+| `VITE_GOOGLE_SITE_VERIFICATION` | *(Optional)* Google Search Console HTML meta tag verification token |
+| `VITE_BING_SITE_VERIFICATION` | *(Optional)* Bing Webmaster Tools `msvalidate.01` HTML meta tag verification token |
 
 ---
 

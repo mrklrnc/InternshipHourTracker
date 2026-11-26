@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -29,35 +30,94 @@ public class UsersController : ControllerBase
     private static string GenerateSixDigitCode() =>
         RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 
-    private void AttachJwtToken(User user)
+    private string? GetAuthenticatedUserId()
     {
-        if (string.IsNullOrEmpty(user.Id)) return;
+        if (User.Identity?.IsAuthenticated != true)
+            return null;
+
+        return User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue("sub");
+    }
+
+    private ActionResult? EnsureAuthorizedOwner(string requestedUserId)
+    {
+        var jwtUserId = GetAuthenticatedUserId();
+        if (string.IsNullOrEmpty(jwtUserId))
+        {
+            return Unauthorized(new { message = "Authentication required. Please sign in to continue." });
+        }
+
+        if (!string.Equals(jwtUserId, requestedUserId, StringComparison.Ordinal))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Access denied. You may only access your own account." });
+        }
+
+        return null;
+    }
+
+    private string GenerateUserToken(User user)
+    {
+        if (string.IsNullOrEmpty(user.Id)) return string.Empty;
 
         string secret = _configuration["JwtSettings:SecretKey"]
             ?? "InternshipHoursTracker_SuperSecretProductionKey_2026!";
         string issuer = _configuration["JwtSettings:Issuer"] ?? "InternshipHoursTrackerAPI";
         string audience = _configuration["JwtSettings:Audience"] ?? "InternshipHoursTrackerClient";
 
-        user.Token = JwtHelper.GenerateToken(user.Id, user.Username, secret, issuer, audience);
+        return JwtHelper.GenerateToken(user.Id, user.Username, secret, issuer, audience);
     }
 
-    // GET: api/users
+    private User CreateSafeUserResponse(User user, bool includeJwt = false)
+    {
+        return new User
+        {
+            Id = user.Id,
+            Username = user.Username,
+            FullName = user.FullName,
+            Email = user.Email,
+            Password = string.Empty,
+            TargetHours = user.TargetHours,
+            WorkStartTime = user.WorkStartTime,
+            WorkEndTime = user.WorkEndTime,
+            Token = includeJwt ? GenerateUserToken(user) : null,
+            IsEmailVerified = user.IsEmailVerified,
+            VerificationCode = null,
+            VerificationCodeExpiry = null,
+            PasswordResetCode = null,
+            PasswordResetExpiry = null,
+            GoogleId = user.GoogleId,
+            ProfilePicture = user.ProfilePicture
+        };
+    }
+
+    // GET: api/users (Authenticated user's own profile only)
     [HttpGet]
     public async Task<ActionResult<List<User>>> GetAll()
     {
-        var users = await _mongoDbService.GetUsersAsync();
-        return Ok(users);
+        var jwtUserId = GetAuthenticatedUserId();
+        if (string.IsNullOrEmpty(jwtUserId))
+            return Unauthorized(new { message = "Authentication required." });
+
+        var currentUser = await _mongoDbService.GetUserByIdAsync(jwtUserId);
+        if (currentUser is null)
+            return NotFound(new { message = "User not found." });
+
+        return Ok(new List<User> { CreateSafeUserResponse(currentUser) });
     }
 
     // GET: api/users/{id}
     [HttpGet("{id:length(24)}")]
     public async Task<ActionResult<User>> GetById(string id)
     {
+        var authResult = EnsureAuthorizedOwner(id);
+        if (authResult is not null)
+            return authResult;
+
         var user = await _mongoDbService.GetUserByIdAsync(id);
         if (user is null)
             return NotFound(new { message = "User not found." });
 
-        return Ok(user);
+        return Ok(CreateSafeUserResponse(user));
     }
 
     // POST: api/users/register
@@ -129,8 +189,7 @@ public class UsersController : ControllerBase
         user.VerificationCodeExpiry = null;
 
         await _mongoDbService.UpdateUserAsync(user.Id, user);
-        AttachJwtToken(user);
-        return Ok(user);
+        return Ok(CreateSafeUserResponse(user, includeJwt: true));
     }
 
     // POST: api/users/resend-verification
@@ -182,8 +241,7 @@ public class UsersController : ControllerBase
             });
         }
 
-        AttachJwtToken(user);
-        return Ok(user);
+        return Ok(CreateSafeUserResponse(user, includeJwt: true));
     }
 
     // POST: api/users/forgot-password
@@ -250,6 +308,10 @@ public class UsersController : ControllerBase
     [HttpPut("{id:length(24)}")]
     public async Task<IActionResult> Update(string id, [FromBody] User updatedUser)
     {
+        var authResult = EnsureAuthorizedOwner(id);
+        if (authResult is not null)
+            return authResult;
+
         var existingUser = await _mongoDbService.GetUserByIdAsync(id);
         if (existingUser is null)
             return NotFound(new { message = "User not found." });
@@ -260,9 +322,17 @@ public class UsersController : ControllerBase
             updatedUser.Password = existingUser.Password;
         }
         updatedUser.IsEmailVerified = existingUser.IsEmailVerified;
+        updatedUser.VerificationCode = existingUser.VerificationCode;
+        updatedUser.VerificationCodeExpiry = existingUser.VerificationCodeExpiry;
+        updatedUser.PasswordResetCode = existingUser.PasswordResetCode;
+        updatedUser.PasswordResetExpiry = existingUser.PasswordResetExpiry;
+        updatedUser.GoogleId = existingUser.GoogleId;
+        if (string.IsNullOrWhiteSpace(updatedUser.ProfilePicture))
+        {
+            updatedUser.ProfilePicture = existingUser.ProfilePicture;
+        }
         await _mongoDbService.UpdateUserAsync(id, updatedUser);
-        AttachJwtToken(updatedUser);
-        return Ok(updatedUser);
+        return Ok(CreateSafeUserResponse(updatedUser, includeJwt: true));
     }
 
     // POST: api/users/{id}/change-password
@@ -270,6 +340,10 @@ public class UsersController : ControllerBase
     [EnableRateLimiting("StrictPolicy")]
     public async Task<IActionResult> ChangePassword(string id, [FromBody] ChangePasswordRequest request)
     {
+        var authResult = EnsureAuthorizedOwner(id);
+        if (authResult is not null)
+            return authResult;
+
         var existingUser = await _mongoDbService.GetUserByIdAsync(id);
         if (existingUser is null)
             return NotFound(new { message = "User not found." });
@@ -286,6 +360,10 @@ public class UsersController : ControllerBase
     [HttpDelete("{id:length(24)}")]
     public async Task<IActionResult> Delete(string id)
     {
+        var authResult = EnsureAuthorizedOwner(id);
+        if (authResult is not null)
+            return authResult;
+
         var existingUser = await _mongoDbService.GetUserByIdAsync(id);
         if (existingUser is null)
             return NotFound(new { message = "User not found." });
@@ -389,8 +467,7 @@ public class UsersController : ControllerBase
                 }
             }
 
-            AttachJwtToken(user);
-            return Ok(user);
+            return Ok(CreateSafeUserResponse(user, includeJwt: true));
         }
         catch (Exception ex)
         {

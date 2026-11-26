@@ -1,0 +1,25 @@
+{
+  "name": "Internship Hours Tracker",
+  "short_name": "Internship Tracker",
+  "description": "Track your internship and OJT hours, organize daily records, monitor your training progress, and stay on track toward completing your internship requirements.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b101b",
+  "theme_color": "#0b101b",
+  "icons": [
+    {
+      "src": "/favicon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
+

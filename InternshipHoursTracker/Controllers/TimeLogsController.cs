@@ -18,22 +18,31 @@ public class TimeLogsController : ControllerBase
     }
 
     // ==========================================
-    // HELPER: JWT RESOURCE OWNERSHIP CHECK
+    // HELPER: STRICT JWT AUTHENTICATION & OWNERSHIP CHECK
     // ==========================================
-    private bool IsAuthorizedOwner(string requestedUserId)
+    private string? GetAuthenticatedUserId()
     {
-        // If the request includes an authenticated JWT, strictly verify that the
-        // UserId in the verified JWT matches the UserId in the route/body.
-        if (User.Identity?.IsAuthenticated == true)
-        {
-            var jwtUserId = User.FindFirstValue(ClaimTypes.NameIdentifier)
-                         ?? User.FindFirstValue("sub");
+        if (User.Identity?.IsAuthenticated != true)
+            return null;
 
-            return !string.IsNullOrEmpty(jwtUserId) && jwtUserId == requestedUserId;
+        return User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue("sub");
+    }
+
+    private ActionResult? EnsureAuthorizedOwner(string requestedUserId)
+    {
+        var jwtUserId = GetAuthenticatedUserId();
+        if (string.IsNullOrEmpty(jwtUserId))
+        {
+            return Unauthorized(new { message = "Authentication required. Please sign in to access internship records." });
         }
 
-        // Allow legacy sessions that haven't refreshed their JWT yet
-        return true;
+        if (!string.Equals(jwtUserId, requestedUserId, StringComparison.Ordinal))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Access denied. You may only access your own internship records." });
+        }
+
+        return null;
     }
 
     private static DateTime? ParseUtcQuery(string? isoValue)
@@ -154,11 +163,15 @@ public class TimeLogsController : ControllerBase
         return Math.Round(Math.Max(0, rawHours), 2);
     }
 
-    // GET: api/timelogs
+    // GET: api/timelogs (Authenticated user's own logs only)
     [HttpGet]
     public async Task<ActionResult<List<TimeLog>>> GetAll()
     {
-        var logs = await _mongoDbService.GetTimeLogsAsync();
+        var jwtUserId = GetAuthenticatedUserId();
+        if (string.IsNullOrEmpty(jwtUserId))
+            return Unauthorized(new { message = "Authentication required. Please sign in to access internship records." });
+
+        var logs = await _mongoDbService.GetTimeLogsByUserIdAsync(jwtUserId);
         return Ok(logs);
     }
 
@@ -170,8 +183,9 @@ public class TimeLogsController : ControllerBase
         if (log is null)
             return NotFound(new { message = "Time log not found." });
 
-        if (!IsAuthorizedOwner(log.UserId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(log.UserId);
+        if (authResult is not null)
+            return authResult;
 
         return Ok(log);
     }
@@ -185,8 +199,9 @@ public class TimeLogsController : ControllerBase
         [FromQuery] string? to = null,
         [FromQuery] string? sessionFilter = null)
     {
-        if (!IsAuthorizedOwner(userId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(userId);
+        if (authResult is not null)
+            return authResult;
 
         var fromUtc = ParseUtcQuery(from);
         var toUtc = ParseUtcQuery(to);
@@ -207,8 +222,9 @@ public class TimeLogsController : ControllerBase
         [FromQuery] bool includeSummary = true,
         [FromQuery] int? tzOffsetMinutes = null)
     {
-        if (!IsAuthorizedOwner(userId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(userId);
+        if (authResult is not null)
+            return authResult;
 
         var fromUtc = ParseUtcQuery(from);
         var toUtc = ParseUtcQuery(to);
@@ -270,8 +286,9 @@ public class TimeLogsController : ControllerBase
     [HttpGet("user/{userId:length(24)}/summary")]
     public async Task<ActionResult> GetUserProgressSummary(string userId)
     {
-        if (!IsAuthorizedOwner(userId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(userId);
+        if (authResult is not null)
+            return authResult;
 
         var userTask = _mongoDbService.GetUserByIdAsync(userId);
         var statsTask = _mongoDbService.GetUserSummaryStatsAsync(userId);
@@ -289,8 +306,9 @@ public class TimeLogsController : ControllerBase
     [EnableRateLimiting("StrictPolicy")]
     public async Task<ActionResult<TimeLog>> TimeIn(string userId, [FromQuery] string? sessionType = null)
     {
-        if (!IsAuthorizedOwner(userId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(userId);
+        if (authResult is not null)
+            return authResult;
 
         var user = await _mongoDbService.GetUserByIdAsync(userId);
         if (user is null)
@@ -322,8 +340,9 @@ public class TimeLogsController : ControllerBase
         string userId,
         [FromQuery] int? tzOffsetMinutes = null)
     {
-        if (!IsAuthorizedOwner(userId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(userId);
+        if (authResult is not null)
+            return authResult;
 
         var activeLog = await _mongoDbService.GetActiveTimeLogByUserIdAsync(userId);
         if (activeLog is null || activeLog.Id is null)
@@ -349,8 +368,9 @@ public class TimeLogsController : ControllerBase
         string userId,
         [FromQuery] int? tzOffsetMinutes = null)
     {
-        if (!IsAuthorizedOwner(userId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(userId);
+        if (authResult is not null)
+            return authResult;
 
         var activeLog = await _mongoDbService.GetActiveTimeLogByUserIdAsync(userId);
         if (activeLog is null || activeLog.Id is null)
@@ -376,8 +396,9 @@ public class TimeLogsController : ControllerBase
         [FromQuery] bool deductLunch = false,
         [FromQuery] int? tzOffsetMinutes = null)
     {
-        if (!IsAuthorizedOwner(userId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(userId);
+        if (authResult is not null)
+            return authResult;
 
         var activeLog = await _mongoDbService.GetActiveTimeLogByUserIdAsync(userId);
         if (activeLog is null || activeLog.Id is null)
@@ -457,8 +478,9 @@ public class TimeLogsController : ControllerBase
         [FromBody] TimeLog newTimeLog,
         [FromQuery] int? tzOffsetMinutes = null)
     {
-        if (!IsAuthorizedOwner(newTimeLog.UserId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(newTimeLog.UserId);
+        if (authResult is not null)
+            return authResult;
 
         var user = await _mongoDbService.GetUserByIdAsync(newTimeLog.UserId);
 
@@ -526,11 +548,13 @@ public class TimeLogsController : ControllerBase
         if (existingLog is null)
             return NotFound(new { message = "Time log not found." });
 
-        if (!IsAuthorizedOwner(existingLog.UserId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(existingLog.UserId);
+        if (authResult is not null)
+            return authResult;
 
         var user = await _mongoDbService.GetUserByIdAsync(existingLog.UserId);
         updatedTimeLog.Id = existingLog.Id;
+        updatedTimeLog.UserId = existingLog.UserId;
 
         if (updatedTimeLog.TimeOut.HasValue)
         {
@@ -588,8 +612,9 @@ public class TimeLogsController : ControllerBase
         if (existingLog is null)
             return NotFound(new { message = "Time log not found." });
 
-        if (!IsAuthorizedOwner(existingLog.UserId))
-            return Forbid();
+        var authResult = EnsureAuthorizedOwner(existingLog.UserId);
+        if (authResult is not null)
+            return authResult;
 
         await _mongoDbService.DeleteTimeLogAsync(id, existingLog.UserId);
         return NoContent();

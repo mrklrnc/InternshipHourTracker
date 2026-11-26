@@ -3,12 +3,117 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Internship Hours Tracker</title>
-    <script src="https://accounts.google.com/gsi/client?hl=en" async defer></script>
+
+    <!-- Primary SEO Metadata -->
+    <title>Internship Hours Tracker | Online OJT Time Tracker</title>
+    <meta
+      name="description"
+      content="Track your internship and OJT hours, organize daily records, monitor your training progress, and stay on track toward completing your internship requirements."
+    />
+    <meta
+      name="robots"
+      content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+    />
+    <link rel="canonical" href="https://internship-hour-tracker.vercel.app/" />
+
+    <!-- Application & Theme Metadata -->
+    <meta name="application-name" content="Internship Hours Tracker" />
+    <meta name="apple-mobile-web-app-title" content="Internship Hours Tracker" />
+    <meta name="theme-color" content="#0b101b" />
+
+    <!-- Favicons & App Icons -->
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    <!-- Open Graph / Social Sharing Metadata -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Internship Hours Tracker" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="Internship Hours Tracker | Online OJT Time Tracker" />
+    <meta
+      property="og:description"
+      content="Track your internship and OJT hours, organize daily records, monitor your training progress, and stay on track toward completing your internship requirements."
+    />
+    <meta property="og:url" content="https://internship-hour-tracker.vercel.app/" />
+    <meta property="og:image" content="https://internship-hour-tracker.vercel.app/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Internship Hours Tracker — Focus on your internship. We'll help you track the hours."
+    />
+
+    <!-- Twitter / X Card Metadata -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Internship Hours Tracker | Online OJT Time Tracker" />
+    <meta
+      name="twitter:description"
+      content="Track your internship and OJT hours, organize daily records, monitor your training progress, and stay on track toward completing your internship requirements."
+    />
+    <meta name="twitter:image" content="https://internship-hour-tracker.vercel.app/og-image.png" />
+    <meta
+      name="twitter:image:alt"
+      content="Internship Hours Tracker — Online OJT Time Tracker"
+    />
+
+    <!-- SEARCH_VERIFICATION_TAGS -->
+
+    <!-- Structured Data (Schema.org WebSite & WebApplication) -->
+    <script type="application/ld+json" id="structured-data-jsonld">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://internship-hour-tracker.vercel.app/#website",
+            "url": "https://internship-hour-tracker.vercel.app/",
+            "name": "Internship Hours Tracker",
+            "alternateName": [
+              "Online OJT Time Tracker",
+              "OJT Hours Tracker",
+              "Internship Time Tracker"
+            ],
+            "description": "Track your internship and OJT hours, organize daily records, monitor your training progress, and stay on track toward completing your internship requirements.",
+            "inLanguage": "en"
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://internship-hour-tracker.vercel.app/#application",
+            "name": "Internship Hours Tracker",
+            "url": "https://internship-hour-tracker.vercel.app/",
+            "applicationCategory": "BusinessApplication",
+            "applicationSubCategory": "Time Tracking and Attendance",
+            "operatingSystem": "All",
+            "browserRequirements": "Requires a modern web browser with JavaScript enabled",
+            "description": "Online internship and on-the-job training (OJT) hours tracker to record daily attendance, organize daily time records, and monitor internship training requirements.",
+            "image": "https://internship-hour-tracker.vercel.app/og-image.png",
+            "featureList": [
+              "Record daily internship and OJT hours with live time-in and time-out controls",
+              "Add and manage past internship sessions manually",
+              "Monitor progress toward internship training requirements",
+              "Filter daily records by month or date range and export printable DTR PDF reports"
+            ]
+          }
+        ]
+      }
+    </script>
+
+    <!-- Prevent prerendered landing flash when an authenticated user opens / -->
+    <script>
+      try {
+        if (localStorage.getItem('internship_user')) {
+          document.documentElement.classList.add('has-saved-session');
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><!-- PRERENDER_ROOT --></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
-

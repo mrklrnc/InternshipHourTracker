@@ -1,7 +1,35 @@
 import { useState, useEffect, useRef, memo } from 'react'
+import LandingPage from './LandingPage.jsx'
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5045/api'
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '548680570260-m6gedf8u8itm7209atn1q6iqok6lvpj7.apps.googleusercontent.com'
+const SITE_URL = (import.meta.env.VITE_SITE_URL || 'https://internship-hour-tracker.vercel.app').replace(/\/+$/, '')
+
+function normalizeRoutePath(rawPath) {
+  if (!rawPath) return '/'
+  const cleaned = rawPath.split('?')[0].split('#')[0].replace(/\/+$/, '').toLowerCase()
+  return cleaned || '/'
+}
+
+function setOrCreateMeta(selector, attrName, attrValue, content) {
+  let el = document.head.querySelector(selector)
+  if (!el) {
+    el = document.createElement('meta')
+    el.setAttribute(attrName, attrValue)
+    document.head.appendChild(el)
+  }
+  el.setAttribute('content', content)
+}
+
+function setCanonicalHref(url) {
+  let link = document.head.querySelector('link[rel="canonical"]')
+  if (!link) {
+    link = document.createElement('link')
+    link.setAttribute('rel', 'canonical')
+    document.head.appendChild(link)
+  }
+  link.setAttribute('href', url)
+}
 
 const LiveClock = memo(function LiveClock({ workStartTime, workEndTime }) {
   const [currentTime, setCurrentTime] = useState(() => new Date())
@@ -134,15 +162,36 @@ function formatDateShort(dateStr) {
 
 export default function App() {
   const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem('internship_user')
-    return saved ? JSON.parse(saved) : null
+    try {
+      const saved = localStorage.getItem('internship_user')
+      if (!saved) return null
+      const parsed = JSON.parse(saved)
+      if (!parsed?.id || !parsed?.token) {
+        localStorage.removeItem('internship_user')
+        return null
+      }
+      return parsed
+    } catch {
+      localStorage.removeItem('internship_user')
+      return null
+    }
   })
 
-  // Active Navigation Tab: 'dashboard' | 'profile' | 'settings'
-  const [activeNav, setActiveNav] = useState('dashboard')
+  // Client-side Route Path: '/' | '/login' | '/register' | '/dashboard'
+  const [routePath, setRoutePath] = useState(() => normalizeRoutePath(window.location.pathname))
+
+  // Active Navigation Tab inside Protected Dashboard: 'dashboard' | 'profile' | 'settings'
+  const [activeNav, setActiveNav] = useState(() => {
+    const initial = normalizeRoutePath(window.location.pathname)
+    if (initial === '/profile') return 'profile'
+    if (initial === '/settings') return 'settings'
+    return 'dashboard'
+  })
 
   // Auth State: 'login' | 'register' | 'verify-email' | 'forgot-password' | 'reset-password'
-  const [authMode, setAuthMode] = useState('login')
+  const [authMode, setAuthMode] = useState(() =>
+    normalizeRoutePath(window.location.pathname) === '/register' ? 'register' : 'login'
+  )
   const [fullName, setFullName] = useState('')
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
@@ -175,6 +224,8 @@ export default function App() {
   const LOGS_PER_PAGE = 10
   const summaryLoadedForUserRef = useRef(null)
   const fetchReqIdRef = useRef(0)
+  const clockSectionRef = useRef(null)
+  const manualDateInputRef = useRef(null)
 
   // Session Type Selector: 'full' | 'half-am' | 'half-pm'
   const [sessionMode, setSessionMode] = useState('full')
@@ -296,14 +347,185 @@ export default function App() {
   const [newShiftEndInput, setNewShiftEndInput] = useState('17:00')
   const [quickSaveLoading, setQuickSaveLoading] = useState(false)
 
+  function navigateTo(targetPath, { replace = false } = {}) {
+    const nextPath = normalizeRoutePath(targetPath)
+    if (window.location.pathname !== nextPath) {
+      if (replace) {
+        window.history.replaceState({}, '', nextPath)
+      } else {
+        window.history.pushState({}, '', nextPath)
+      }
+    }
+    setRoutePath(nextPath)
+    setError('')
+    setSuccessMsg('')
+
+    if (nextPath === '/login') {
+      setAuthMode('login')
+    } else if (nextPath === '/register') {
+      setAuthMode('register')
+    } else if (nextPath === '/dashboard') {
+      setActiveNav('dashboard')
+    }
+
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  function resetPrivateUserState() {
+    fetchReqIdRef.current += 1
+    summaryLoadedForUserRef.current = null
+    setSummary(null)
+    setLogs([])
+    setTotalLogsCount(0)
+    setTotalPages(1)
+    setTotalUserSessions(0)
+    setAvailableYears([new Date().getFullYear()])
+    setLogsLoading(false)
+    setExpandedLogId(null)
+    setEditingLogId(null)
+    setLogToDelete(null)
+    setCurrentPage(1)
+    setHistoryFilter('all')
+    setShowManualForm(false)
+    setShowEditTarget(false)
+    setShowEditShift(false)
+    setIsEditingProfile(false)
+    setPunchLoading(null)
+    setPunchSuccess(null)
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmNewPassword('')
+  }
+
+  function handleSessionExpired() {
+    localStorage.removeItem('internship_user')
+    window.google?.accounts?.id?.disableAutoSelect?.()
+    resetPrivateUserState()
+    setUser(null)
+    setAuthMode('login')
+    if (window.location.pathname !== '/login') {
+      window.history.replaceState({}, '', '/login')
+    }
+    setRoutePath('/login')
+    setError('Your session has expired. Please sign in again.')
+  }
+
+  // Remove anti-flash helper class once React mounts
+  useEffect(() => {
+    document.documentElement.classList.remove('has-saved-session')
+  }, [])
+
+  // Listen to browser Back / Forward navigation
+  useEffect(() => {
+    function handlePopState() {
+      const next = normalizeRoutePath(window.location.pathname)
+      setRoutePath(next)
+      setError('')
+      setSuccessMsg('')
+      if (next === '/login') {
+        setAuthMode('login')
+      } else if (next === '/register') {
+        setAuthMode('register')
+      } else if (next === '/profile') {
+        setActiveNav('profile')
+      } else if (next === '/settings') {
+        setActiveNav('settings')
+      } else if (next === '/dashboard') {
+        setActiveNav('dashboard')
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
+  // Enforce route guards & canonical paths without redirect loops
+  useEffect(() => {
+    if (user) {
+      if (routePath === '/' || routePath === '/login' || routePath === '/register') {
+        window.history.replaceState({}, '', '/dashboard')
+        setRoutePath('/dashboard')
+      } else if (routePath === '/profile' || routePath === '/settings') {
+        setActiveNav(routePath.slice(1))
+        window.history.replaceState({}, '', '/dashboard')
+        setRoutePath('/dashboard')
+      } else if (routePath !== '/dashboard') {
+        window.history.replaceState({}, '', '/dashboard')
+        setRoutePath('/dashboard')
+      }
+    } else {
+      if (routePath === '/dashboard' || routePath === '/profile' || routePath === '/settings') {
+        setAuthMode('login')
+        window.history.replaceState({}, '', '/login')
+        setRoutePath('/login')
+      } else if (routePath !== '/' && routePath !== '/login' && routePath !== '/register') {
+        window.history.replaceState({}, '', '/')
+        setRoutePath('/')
+      }
+    }
+  }, [user, routePath])
+
+  // Dynamic SEO & Robots Metadata per Route
+  useEffect(() => {
+    const vercelEnv = (import.meta.env.VITE_VERCEL_ENV || '').trim().toLowerCase()
+    const isPreviewOrigin =
+      Boolean(vercelEnv && vercelEnv !== 'production') ||
+      (window.location.hostname.endsWith('.vercel.app') &&
+        window.location.origin.toLowerCase() !== SITE_URL.toLowerCase())
+
+    if (!user && routePath === '/') {
+      document.title = 'Internship Hours Tracker | Online OJT Time Tracker'
+      setOrCreateMeta(
+        'meta[name="description"]',
+        'name',
+        'description',
+        'Track your internship and OJT hours, organize daily records, monitor your training progress, and stay on track toward completing your internship requirements.'
+      )
+      setOrCreateMeta(
+        'meta[name="robots"]',
+        'name',
+        'robots',
+        isPreviewOrigin
+          ? 'noindex, nofollow'
+          : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
+      )
+      setCanonicalHref(`${SITE_URL}/`)
+    } else if (!user && routePath === '/register') {
+      document.title = 'Create an Account | Internship Hours Tracker'
+      setOrCreateMeta(
+        'meta[name="description"]',
+        'name',
+        'description',
+        'Create an Internship Hours Tracker account to record daily internship hours and monitor your training progress.'
+      )
+      setOrCreateMeta('meta[name="robots"]', 'name', 'robots', 'noindex, nofollow')
+      setCanonicalHref(`${SITE_URL}/register`)
+    } else if (!user && routePath === '/login') {
+      document.title = 'Sign In | Internship Hours Tracker'
+      setOrCreateMeta(
+        'meta[name="description"]',
+        'name',
+        'description',
+        'Sign in to your Internship Hours Tracker account to access your private dashboard and attendance records.'
+      )
+      setOrCreateMeta('meta[name="robots"]', 'name', 'robots', 'noindex, nofollow')
+      setCanonicalHref(`${SITE_URL}/login`)
+    } else {
+      document.title = 'Dashboard | Internship Hours Tracker'
+      setOrCreateMeta('meta[name="robots"]', 'name', 'robots', 'noindex, nofollow')
+      setCanonicalHref(`${SITE_URL}/dashboard`)
+    }
+  }, [routePath, user])
+
   useEffect(() => {
     localStorage.setItem('internship_dark_mode', JSON.stringify(darkMode))
-    document.body.classList.toggle('light-theme', !darkMode)
-  }, [darkMode])
+    document.body.classList.toggle('light-theme', Boolean(user) && !darkMode)
+  }, [darkMode, user])
 
-  // Initialize Google Sign-In button on the login/register screen
+  // Load Google Identity Services only on /login and /register (zero third-party requests on /)
   useEffect(() => {
     if (user) return
+    if (routePath !== '/login' && routePath !== '/register') return
+    if (authMode !== 'login' && authMode !== 'register') return
 
     function renderGoogleButton() {
       if (window.google?.accounts?.id) {
@@ -317,7 +539,7 @@ export default function App() {
         if (btnEl) {
           btnEl.innerHTML = ''
           window.google.accounts.id.renderButton(btnEl, {
-            theme: darkMode ? 'filled_black' : 'outline',
+            theme: 'filled_black',
             size: 'large',
             text: 'continue_with',
             shape: 'rectangular',
@@ -328,7 +550,19 @@ export default function App() {
       }
     }
 
-    renderGoogleButton()
+    let existingScript = document.getElementById('gsi-client-script')
+    if (!existingScript) {
+      existingScript = document.createElement('script')
+      existingScript.id = 'gsi-client-script'
+      existingScript.src = 'https://accounts.google.com/gsi/client?hl=en'
+      existingScript.async = true
+      existingScript.defer = true
+      existingScript.onload = renderGoogleButton
+      document.head.appendChild(existingScript)
+    } else {
+      renderGoogleButton()
+    }
+
     const timer = setInterval(() => {
       if (window.google?.accounts?.id && document.getElementById('googleSignInBtn')) {
         renderGoogleButton()
@@ -337,7 +571,7 @@ export default function App() {
     }, 250)
 
     return () => clearInterval(timer)
-  }, [user, darkMode, authMode])
+  }, [user, routePath, authMode])
 
   useEffect(() => {
     if (user?.id) {
@@ -362,18 +596,26 @@ export default function App() {
     setError('')
     try {
       const val = Number(newTargetHoursInput) || 400
-      const updated = {
+      const payload = {
         ...user,
+        password: '',
         targetHours: val
       }
       const res = await fetch(`${API_BASE}/users/${user.id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updated)
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload)
       })
+      if (res.status === 401 || res.status === 403) {
+        handleSessionExpired()
+        return
+      }
       if (res.ok) {
-        localStorage.setItem('internship_user', JSON.stringify(updated))
-        setUser(updated)
+        const savedUser = await res.json().catch(() => null)
+        const nextUser = savedUser ? { ...payload, ...savedUser, token: savedUser.token || user.token } : payload
+        delete nextUser.password
+        localStorage.setItem('internship_user', JSON.stringify(nextUser))
+        setUser(nextUser)
         setShowEditTarget(false)
         setSuccessMsg('Target requirement updated successfully!')
         await fetchDashboard(user.id)
@@ -393,19 +635,27 @@ export default function App() {
     setQuickSaveLoading(true)
     setError('')
     try {
-      const updated = {
+      const payload = {
         ...user,
+        password: '',
         workStartTime: newShiftStartInput || '08:00',
         workEndTime: newShiftEndInput || '17:00'
       }
       const res = await fetch(`${API_BASE}/users/${user.id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updated)
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload)
       })
+      if (res.status === 401 || res.status === 403) {
+        handleSessionExpired()
+        return
+      }
       if (res.ok) {
-        localStorage.setItem('internship_user', JSON.stringify(updated))
-        setUser(updated)
+        const savedUser = await res.json().catch(() => null)
+        const nextUser = savedUser ? { ...payload, ...savedUser, token: savedUser.token || user.token } : payload
+        delete nextUser.password
+        localStorage.setItem('internship_user', JSON.stringify(nextUser))
+        setUser(nextUser)
         setShowEditShift(false)
         setSuccessMsg('Company working hours updated successfully!')
         await fetchDashboard(user.id)
@@ -494,6 +744,12 @@ export default function App() {
       if (toIso) params.set('to', toIso)
 
       const res = await fetch(`${API_BASE}/timelogs/user/${userId}/paged?${params.toString()}`, { headers })
+      if (res.status === 401 || res.status === 403) {
+        if (reqId === fetchReqIdRef.current) {
+          handleSessionExpired()
+        }
+        return
+      }
       if (!res.ok) {
         throw new Error('Failed to load dashboard data')
       }
@@ -528,6 +784,22 @@ export default function App() {
     }
   }
 
+  function completeAuthenticatedLogin(authenticatedUser) {
+    const cleanUser = { ...authenticatedUser }
+    delete cleanUser.password
+    setLoading(false)
+    setIsSuccess(true)
+    setTimeout(() => {
+      resetPrivateUserState()
+      localStorage.setItem('internship_user', JSON.stringify(cleanUser))
+      setUser(cleanUser)
+      setIsSuccess(false)
+      setActiveNav('dashboard')
+      window.history.replaceState({}, '', '/dashboard')
+      setRoutePath('/dashboard')
+      window.scrollTo({ top: 0, behavior: 'auto' })
+    }, 650)
+  }
   // Fetch only the active page (10 items) whenever user, page, or filter range changes
   useEffect(() => {
     if (!user?.id) return
@@ -585,14 +857,7 @@ export default function App() {
           email: data.email || email || `${data.username.toLowerCase()}@university.edu`,
           fullName: data.fullName || fullName.trim() || data.username
         }
-        setLoading(false)
-        setIsSuccess(true)
-        setTimeout(() => {
-          localStorage.setItem('internship_user', JSON.stringify(enrichedUser))
-          setUser(enrichedUser)
-          setIsSuccess(false)
-          setActiveNav('dashboard')
-        }, 800)
+        completeAuthenticatedLogin(enrichedUser)
         return
       }
     } catch {
@@ -620,14 +885,7 @@ export default function App() {
       if (!res.ok) {
         setError(data.message || 'Google Sign-In failed.')
       } else {
-        setLoading(false)
-        setIsSuccess(true)
-        setTimeout(() => {
-          localStorage.setItem('internship_user', JSON.stringify(data))
-          setUser(data)
-          setIsSuccess(false)
-          setActiveNav('dashboard')
-        }, 800)
+        completeAuthenticatedLogin(data)
         return
       }
     } catch {
@@ -652,14 +910,7 @@ export default function App() {
       if (!res.ok) {
         setError(data.message || 'Invalid verification code.')
       } else {
-        setLoading(false)
-        setIsSuccess(true)
-        setTimeout(() => {
-          localStorage.setItem('internship_user', JSON.stringify(data))
-          setUser(data)
-          setIsSuccess(false)
-          setActiveNav('dashboard')
-        }, 800)
+        completeAuthenticatedLogin(data)
         return
       }
     } catch {
@@ -758,8 +1009,9 @@ export default function App() {
     e.preventDefault()
     setError('')
     setSuccessMsg('')
-    const updated = {
+    const payload = {
       ...user,
+      password: '',
       fullName: editFullName,
       email: editEmail,
       targetHours: Number(editTargetHours) || 400,
@@ -769,22 +1021,28 @@ export default function App() {
     try {
       const res = await fetch(`${API_BASE}/users/${user.id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updated)
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload)
       })
+      if (res.status === 401 || res.status === 403) {
+        handleSessionExpired()
+        return
+      }
       if (res.ok) {
-        localStorage.setItem('internship_user', JSON.stringify(updated))
-        setUser(updated)
+        const savedUser = await res.json().catch(() => null)
+        const nextUser = savedUser ? { ...payload, ...savedUser, token: savedUser.token || user.token } : payload
+        delete nextUser.password
+        localStorage.setItem('internship_user', JSON.stringify(nextUser))
+        setUser(nextUser)
         setIsEditingProfile(false)
         setSuccessMsg('Profile updated successfully!')
         await fetchDashboard(user.id)
+      } else {
+        const data = await res.json().catch(() => ({}))
+        setError(data.message || 'Failed to update profile.')
       }
     } catch {
-      // Save locally even if backend model hasn't redeployed yet
-      localStorage.setItem('internship_user', JSON.stringify(updated))
-      setUser(updated)
-      setIsEditingProfile(false)
-      setSuccessMsg('Profile saved!')
+      setError('Failed to reach backend API.')
     }
   }
 
@@ -801,27 +1059,25 @@ export default function App() {
       setError('New password and Confirm new password do not match.')
       return
     }
-    if (user.password && currentPassword !== user.password) {
-      setError('Current password is incorrect.')
-      return
-    }
 
     try {
-      const updatedUser = { ...user, password: newPassword }
-      const res = await fetch(`${API_BASE}/users/${user.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedUser)
+      const res = await fetch(`${API_BASE}/users/${user.id}/change-password`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ currentPassword, newPassword })
       })
+      if (res.status === 401 || res.status === 403) {
+        handleSessionExpired()
+        return
+      }
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
-        localStorage.setItem('internship_user', JSON.stringify(updatedUser))
-        setUser(updatedUser)
         setCurrentPassword('')
         setNewPassword('')
         setConfirmNewPassword('')
-        setSuccessMsg('Password updated successfully!')
+        setSuccessMsg(data.message || 'Password updated successfully!')
       } else {
-        setError('Could not update password.')
+        setError(data.message || 'Could not update password.')
       }
     } catch {
       setError('Failed to reach backend API.')
@@ -1334,34 +1590,88 @@ export default function App() {
     printWindow.document.close()
   }
 
+  function handleAddFirstEntry() {
+    setShowManualForm(true)
+    const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+    clockSectionRef.current?.scrollIntoView({
+      behavior: prefersReduced ? 'auto' : 'smooth',
+      block: 'center'
+    })
+    setTimeout(() => {
+      manualDateInputRef.current?.focus({ preventScroll: true })
+    }, 260)
+  }
+
   function handleLogout() {
     localStorage.removeItem('internship_user')
-    summaryLoadedForUserRef.current = null
+    window.google?.accounts?.id?.disableAutoSelect?.()
+    resetPrivateUserState()
+    setUsername('')
+    setPassword('')
+    setConfirmPassword('')
+    setFullName('')
+    setEmail('')
+    setOtpCode('')
+    setResetNewPassword('')
+    setResetConfirmPassword('')
+    setAuthMode('login')
+    setActiveNav('dashboard')
     setUser(null)
-    setSummary(null)
-    setLogs([])
-    setTotalLogsCount(0)
-    setTotalPages(1)
-    setTotalUserSessions(0)
+    navigateTo('/')
   }
 
   // ==========================================
-  // 1. SIGN IN / REGISTER VIEW
+  // 0. PUBLIC LANDING PAGE (/)
+  // ==========================================
+  if (!user && routePath !== '/login' && routePath !== '/register') {
+    return <LandingPage onNavigate={path => navigateTo(path)} />
+  }
+
+  // ==========================================
+  // 1. SIGN IN (/login) & REGISTER (/register) VIEW
   // ==========================================
   if (!user) {
     return (
       <div className="auth-wrapper">
         <div className={`auth-card-transition ${isSuccess ? 'exit-success' : ''}`}>
+          <div className="auth-back-row">
+            <a
+              href="/"
+              className="auth-back-home-link"
+              onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+                e.preventDefault()
+                navigateTo('/')
+              }}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12" />
+                <polyline points="12 19 5 12 12 5" />
+              </svg>
+              <span>Back to Home</span>
+            </a>
+          </div>
           <div className="card auth-card">
-          <h1>Internship Hours Tracker</h1>
-          <p className="subtitle">Track your 400-hour requirement seamlessly</p>
+          <div className="auth-brand-header">
+            <img
+              src="/brand-icon.png"
+              alt="Internship Hours Tracker"
+              width="38"
+              height="38"
+              className="auth-brand-logo"
+            />
+            <div>
+              <h1>Internship Hours Tracker</h1>
+              <p className="subtitle auth-subtitle-tight">Track your 400-hour requirement seamlessly</p>
+            </div>
+          </div>
 
           {(authMode === 'login' || authMode === 'register') && (
             <div className="tabs">
               <button
                 type="button"
                 className={authMode === 'login' ? 'active' : ''}
-                onClick={() => { setAuthMode('login'); setError(''); setSuccessMsg('') }}
+                onClick={() => navigateTo('/login')}
               >
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="7.5" cy="15.5" r="5.5" />
@@ -1373,7 +1683,7 @@ export default function App() {
               <button
                 type="button"
                 className={authMode === 'register' ? 'active' : ''}
-                onClick={() => { setAuthMode('register'); setError(''); setSuccessMsg('') }}
+                onClick={() => navigateTo('/register')}
               >
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -1444,7 +1754,7 @@ export default function App() {
                 <button type="button" className="forgot-link" onClick={handleResendVerification} disabled={loading}>
                   Resend Code
                 </button>
-                <button type="button" className="forgot-link" onClick={() => { setAuthMode('login'); setError(''); setSuccessMsg('') }}>
+                <button type="button" className="forgot-link" onClick={() => navigateTo('/login')}>
                   Back to Login
                 </button>
               </div>
@@ -1477,7 +1787,7 @@ export default function App() {
               </button>
 
               <div className="forgot-link-wrap">
-                <button type="button" className="forgot-link" onClick={() => { setAuthMode('login'); setError(''); setSuccessMsg('') }}>
+                <button type="button" className="forgot-link" onClick={() => navigateTo('/login')}>
                   Back to Login
                 </button>
               </div>
@@ -1545,7 +1855,7 @@ export default function App() {
               </button>
 
               <div className="forgot-link-wrap">
-                <button type="button" className="forgot-link" onClick={() => { setAuthMode('login'); setError(''); setSuccessMsg('') }}>
+                <button type="button" className="forgot-link" onClick={() => navigateTo('/login')}>
                   Back to Login
                 </button>
               </div>
@@ -1777,7 +2087,9 @@ export default function App() {
 
   const radius = 58
   const circumference = 2 * Math.PI * radius
-  const strokeDashoffset = circumference - (Math.min(100, Math.max(4, pct)) / 100) * circumference
+  const strokeDashoffset = pct <= 0
+    ? circumference
+    : circumference - (Math.min(100, Math.max(4, pct)) / 100) * circumference
 
   const safePage = Math.min(currentPage, totalPages)
   const startIndex = (safePage - 1) * LOGS_PER_PAGE
@@ -1793,12 +2105,13 @@ export default function App() {
       <nav className="top-navbar">
         <div className="navbar-inner">
           <div className="navbar-brand" onClick={() => { setActiveNav('dashboard'); setError(''); setSuccessMsg('') }}>
-            <div className="brand-logo-box">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <polyline points="12 6 12 12 16 14" />
-              </svg>
-            </div>
+            <img
+              src="/brand-icon.png"
+              alt="Internship Hours Tracker logo"
+              width="34"
+              height="34"
+              className="navbar-brand-icon"
+            />
             <span className="brand-title">Internship Hours Tracker</span>
           </div>
 
@@ -1995,7 +2308,7 @@ export default function App() {
               </div>
             </section>
 
-            <section className="card clock-section-card">
+            <section ref={clockSectionRef} className="card clock-section-card">
               <div className="clock-card-header">
                 <h2>Attendance Punch</h2>
                 <div className={
@@ -2406,6 +2719,7 @@ export default function App() {
                     <div>
                       <label>Session Date</label>
                       <input
+                        ref={manualDateInputRef}
                         type="date"
                         required
                         value={manualDate}
@@ -2691,7 +3005,29 @@ export default function App() {
               {logsLoading && visibleLogs.length === 0 ? (
                 <p className="empty-state">Loading time logs...</p>
               ) : (totalUserSessions === 0 && (summary?.totalSessions ?? 0) === 0 && totalLogsCount === 0) ? (
-                <p className="empty-state">No time logs recorded yet. Start a session above!</p>
+                <div className="empty-journey-state">
+                  <div className="empty-journey-icon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="9" />
+                      <polyline points="12 7 12 12 15.5 14" />
+                    </svg>
+                  </div>
+                  <h3 className="empty-journey-title">Start your internship journey</h3>
+                  <p className="empty-journey-desc">
+                    You haven&apos;t recorded any internship hours yet. Add your first entry to start tracking your progress.
+                  </p>
+                  <button
+                    type="button"
+                    className="empty-journey-btn"
+                    onClick={handleAddFirstEntry}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                    <span>Add First Entry</span>
+                  </button>
+                </div>
               ) : visibleLogs.length === 0 ? (
                 <p className="empty-state">No sessions match the selected filter criteria.</p>
               ) : (
