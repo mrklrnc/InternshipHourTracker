@@ -192,15 +192,26 @@ public class MongoDbService
         if (!string.IsNullOrWhiteSpace(sessionFilter))
         {
             string normalized = sessionFilter.Trim().ToLowerInvariant();
-            if (normalized == "full")
+            var officialBusinessFilter = builder.Or(
+                builder.Eq(t => t.IsOfficialBusiness24h, true),
+                builder.Regex(t => t.SessionType, new BsonRegularExpression("official business|24h", "i")));
+
+            if (normalized == "business")
             {
-                filters.Add(builder.Or(
-                    builder.Eq(t => t.DeductLunchBreak, true),
-                    builder.Regex(t => t.SessionType, new BsonRegularExpression("full", "i"))));
+                filters.Add(officialBusinessFilter);
+            }
+            else if (normalized == "full")
+            {
+                filters.Add(builder.And(
+                    builder.Not(officialBusinessFilter),
+                    builder.Or(
+                        builder.Eq(t => t.DeductLunchBreak, true),
+                        builder.Regex(t => t.SessionType, new BsonRegularExpression("full", "i")))));
             }
             else if (normalized == "half")
             {
                 filters.Add(builder.And(
+                    builder.Not(officialBusinessFilter),
                     builder.Ne(t => t.DeductLunchBreak, true),
                     builder.Not(builder.Regex(t => t.SessionType, new BsonRegularExpression("full", "i")))));
             }

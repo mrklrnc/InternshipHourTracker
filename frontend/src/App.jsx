@@ -160,6 +160,31 @@ function formatDateShort(dateStr) {
   })
 }
 
+function isOfficialBusinessLog(log) {
+  if (!log) return false
+  return Boolean(
+    log.isOfficialBusiness24h ||
+    (log.sessionType && /official business|24h/i.test(log.sessionType))
+  )
+}
+
+function isOvernightShift(log) {
+  if (!log?.timeIn || !log?.timeOut) return false
+  return new Date(log.timeIn).toDateString() !== new Date(log.timeOut).toDateString()
+}
+
+function buildShiftIsoTimestamps(dateStr, startTimeStr, endTimeStr, allow24hSameTime = false) {
+  const inDate = new Date(`${dateStr}T${startTimeStr}`)
+  const outDate = new Date(`${dateStr}T${endTimeStr}`)
+  if (outDate < inDate || (allow24hSameTime && outDate.getTime() === inDate.getTime())) {
+    outDate.setDate(outDate.getDate() + 1)
+  }
+  return {
+    timeInIso: inDate.toISOString(),
+    timeOutIso: outDate.toISOString()
+  }
+}
+
 export default function App() {
   const [user, setUser] = useState(() => {
     try {
@@ -685,6 +710,10 @@ export default function App() {
       setDeductLunch(false)
       setManualStartTime('13:00')
       setManualEndTime(endDefault)
+    } else if (manualSessionMode === 'business-24h') {
+      setDeductLunch(false)
+      setManualStartTime(startDefault)
+      setManualEndTime(startDefault)
     }
   }, [manualSessionMode, user?.workStartTime, user?.workEndTime])
 
@@ -1196,13 +1225,30 @@ export default function App() {
     e.preventDefault()
     if (!manualDate || !manualStartTime || !manualEndTime) return
     setError('')
-    const labelMap = {
-      'full': 'Full Day (-1h Lunch)',
-      'half-am': 'Half Day (AM - No Lunch)',
-      'half-pm': 'Half Day (PM - No Lunch)'
+
+    const isBusiness = manualSessionMode === 'business-24h'
+    const { timeInIso, timeOutIso } = buildShiftIsoTimestamps(
+      manualDate,
+      manualStartTime,
+      manualEndTime,
+      isBusiness
+    )
+
+    let sessionTypeLabel
+    if (isBusiness) {
+      sessionTypeLabel = manualStartTime === manualEndTime && !deductLunch
+        ? 'Official Business (24h)'
+        : 'Official Business'
+    } else if (manualSessionMode === 'full') {
+      sessionTypeLabel = deductLunch ? 'Full Day (-1h Lunch)' : 'Full Day (No Lunch)'
+    } else if (manualSessionMode === 'half-am') {
+      sessionTypeLabel = deductLunch ? 'Half Day (AM -1h Lunch)' : 'Half Day (AM - No Lunch)'
+    } else if (manualSessionMode === 'half-pm') {
+      sessionTypeLabel = deductLunch ? 'Half Day (PM -1h Lunch)' : 'Half Day (PM - No Lunch)'
+    } else {
+      sessionTypeLabel = 'Session'
     }
-    const timeInIso = new Date(`${manualDate}T${manualStartTime}`).toISOString()
-    const timeOutIso = new Date(`${manualDate}T${manualEndTime}`).toISOString()
+
     const tzOffset = new Date().getTimezoneOffset()
 
     try {
@@ -1214,7 +1260,8 @@ export default function App() {
           timeIn: timeInIso,
           timeOut: timeOutIso,
           deductLunchBreak: deductLunch,
-          sessionType: labelMap[manualSessionMode] || 'Session',
+          isOfficialBusiness24h: isBusiness,
+          sessionType: sessionTypeLabel,
           hoursLogged: 0
         })
       })
@@ -1222,7 +1269,11 @@ export default function App() {
       if (res.ok) {
         setShowManualForm(false)
         await fetchDashboard(user.id)
-        setSuccessMsg('Manual time log session added successfully!')
+        setSuccessMsg(
+          isBusiness
+            ? 'Official Business time log added successfully!'
+            : 'Manual time log session added successfully!'
+        )
       } else {
         setError(data.message || 'Invalid session timestamps.')
       }
@@ -1276,14 +1327,24 @@ export default function App() {
     setEditLogStartTime(localStartStr)
     setEditLogEndTime(localEndStr)
     setEditLogDeductLunch(Boolean(log.deductLunchBreak))
-    setEditLogSessionType(log.sessionType || (log.deductLunchBreak ? 'Full Day (-1h Lunch)' : 'Half Day (AM - No Lunch)'))
+    setEditLogSessionType(
+      isOfficialBusinessLog(log)
+        ? 'Official Business (24h)'
+        : (log.sessionType || (log.deductLunchBreak ? 'Full Day (-1h Lunch)' : 'Half Day (AM - No Lunch)'))
+    )
   }
 
   async function handleUpdateLogSubmit(e, log) {
     e.preventDefault()
     setError('')
-    const timeInIso = new Date(`${editLogDate}T${editLogStartTime}`).toISOString()
-    const timeOutIso = new Date(`${editLogDate}T${editLogEndTime}`).toISOString()
+    const isBusiness = /official business|24h/i.test(editLogSessionType)
+    const { timeInIso, timeOutIso } = buildShiftIsoTimestamps(
+      editLogDate,
+      editLogStartTime,
+      editLogEndTime,
+      isBusiness
+    )
+
     const tzOffset = new Date().getTimezoneOffset()
 
     try {
@@ -1296,6 +1357,7 @@ export default function App() {
           timeIn: timeInIso,
           timeOut: timeOutIso,
           deductLunchBreak: editLogDeductLunch,
+          isOfficialBusiness24h: isBusiness,
           sessionType: editLogSessionType,
           hoursLogged: log.hoursLogged
         })
@@ -1415,13 +1477,16 @@ export default function App() {
       const monthTotalHrs = group.logs.reduce((sum, l) => sum + Number(l.hoursLogged || 0), 0)
       const rowsHtml = group.logs.map((log, index) => {
         const dateStr = formatDateShort(log.timeIn)
+        const isBusiness = isOfficialBusinessLog(log)
+        const hrs = Number(log.hoursLogged || 0).toFixed(2)
         const timeInStr = new Date(log.timeIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         const timeOutStr = log.timeOut
-          ? new Date(log.timeOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          ? `${new Date(log.timeOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${isOvernightShift(log) ? ' (+1d)' : ''}`
           : 'In Progress'
-        const sessionStr = log.sessionType || (log.deductLunchBreak ? 'Full Day (-1h Lunch)' : 'Half Day (No Lunch)')
+        const sessionStr = isBusiness
+          ? (log.sessionType || 'Official Business')
+          : (log.sessionType || (log.deductLunchBreak ? 'Full Day (-1h Lunch)' : 'Half Day (No Lunch)'))
         const lunchStr = log.deductLunchBreak ? '1.0 hr deducted' : 'None'
-        const hrs = Number(log.hoursLogged || 0).toFixed(2)
 
         return `
           <tr>
@@ -2691,7 +2756,7 @@ export default function App() {
               {showManualForm && (
                 <div className="manual-drawer">
                   <div className="session-type-label" style={{ marginBottom: '0.5rem' }}>Manual Session Type</div>
-                  <div className="session-selector-grid" style={{ marginBottom: '0.85rem' }}>
+                  <div className="session-selector-grid session-selector-grid-4" style={{ marginBottom: '0.85rem' }}>
                     <button
                       type="button"
                       className={`session-option-card compact ${manualSessionMode === 'full' ? 'selected' : ''}`}
@@ -2713,11 +2778,20 @@ export default function App() {
                     >
                       <span className="session-option-title">Half Day (PM)</span>
                     </button>
+                    <button
+                      type="button"
+                      className={`session-option-card compact session-option-amber ${manualSessionMode === 'business-24h' ? 'selected' : ''}`}
+                      onClick={() => setManualSessionMode('business-24h')}
+                    >
+                      <span className="session-option-title">Official Business (24h)</span>
+                    </button>
                   </div>
 
                   <form className="manual-form three-col-picker" onSubmit={handleManualSubmit}>
                     <div>
-                      <label>Session Date</label>
+                      <label className="manual-field-label">
+                        <span>Session Date</span>
+                      </label>
                       <input
                         ref={manualDateInputRef}
                         type="date"
@@ -2727,8 +2801,11 @@ export default function App() {
                         onChange={e => setManualDate(e.target.value)}
                       />
                     </div>
+
                     <div>
-                      <label>Time In</label>
+                      <label className="manual-field-label">
+                        <span>Time In</span>
+                      </label>
                       <input
                         type="time"
                         required
@@ -2737,8 +2814,18 @@ export default function App() {
                         onChange={e => setManualStartTime(e.target.value)}
                       />
                     </div>
+
                     <div>
-                      <label>Time Out</label>
+                      <label className="manual-field-label">
+                        <span>Time Out</span>
+                        {manualEndTime && manualStartTime && (
+                          manualSessionMode === 'business-24h' && manualEndTime === manualStartTime ? (
+                            <span className="overnight-inline-note">+1d (24h)</span>
+                          ) : manualEndTime < manualStartTime ? (
+                            <span className="overnight-inline-note">+1d overnight</span>
+                          ) : null
+                        )}
+                      </label>
                       <input
                         type="time"
                         required
@@ -2747,6 +2834,16 @@ export default function App() {
                         onChange={e => setManualEndTime(e.target.value)}
                       />
                     </div>
+
+                    <label className="checkbox-row" style={{ gridColumn: '1 / -1', marginTop: '0.15rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={deductLunch}
+                        onChange={e => setDeductLunch(e.target.checked)}
+                      />
+                      <span>Deduct 1-hour unpaid lunch break</span>
+                    </label>
+
                     <button type="submit" className="wide-btn blue-wide-btn" style={{ gridColumn: '1 / -1', marginTop: '0.35rem' }}>
                       Save Manual Log
                     </button>
@@ -2824,7 +2921,13 @@ export default function App() {
                       }}
                     >
                       <span className="history-dropdown-selected">
-                        {historyFilter === 'all' ? 'All sessions' : historyFilter === 'full' ? 'Full day' : 'Half day'}
+                        {historyFilter === 'all'
+                          ? 'All sessions'
+                          : historyFilter === 'full'
+                          ? 'Full day'
+                          : historyFilter === 'half'
+                          ? 'Half day'
+                          : 'Official Business (24h)'}
                       </span>
                       <svg className={`history-chevron ${historySessionDropdownOpen ? 'rotated' : ''}`} width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                         <polyline points="6 9 12 15 18 9" />
@@ -2874,6 +2977,20 @@ export default function App() {
                             {historyFilter === 'half' ? '✓' : ''}
                           </span>
                           <span>Half day</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`history-dropdown-option ${historyFilter === 'business' ? 'active' : ''}`}
+                          onClick={() => {
+                            setHistoryFilter('business');
+                            setHistorySessionDropdownOpen(false);
+                            setCurrentPage(1);
+                          }}
+                        >
+                          <span className="history-option-check">
+                            {historyFilter === 'business' ? '✓' : ''}
+                          </span>
+                          <span>Official Business (24h)</span>
                         </button>
                       </div>
                     )}
@@ -3035,9 +3152,17 @@ export default function App() {
                   <div className={`history-rows-list ${logsLoading ? 'history-rows-loading' : ''}`}>
                     {visibleLogs.map(log => {
                       const isOpen = expandedLogId === log.id
-                      const isFullDay = log.deductLunchBreak || (log.sessionType && log.sessionType.toLowerCase().includes('full'))
+                      const isBusiness24h = isOfficialBusinessLog(log)
+                      const isFullDay = !isBusiness24h && (log.deductLunchBreak || (log.sessionType && log.sessionType.toLowerCase().includes('full')))
                       const hoursFormatted = Number(log.hoursLogged || 0).toFixed(1)
-                      const pillLabel = log.sessionType || (log.deductLunchBreak ? 'Full Day (-1h Lunch)' : 'Half Day (No Lunch)')
+                      const pillLabel = isBusiness24h
+                        ? (log.sessionType || 'Official Business (24h)')
+                        : (log.sessionType || (log.deductLunchBreak ? 'Full Day (-1h Lunch)' : 'Half Day (No Lunch)'))
+                      const pillClass = isBusiness24h
+                        ? 'pill-outline-amber'
+                        : isFullDay
+                        ? 'pill-outline-blue'
+                        : 'pill-outline-green'
 
                       return (
                         <div
@@ -3051,7 +3176,7 @@ export default function App() {
                           >
                             <div className="history-row-left">
                               <span className="history-date">{formatDateShort(log.timeIn)}</span>
-                              <span className={isFullDay ? 'pill-outline-blue' : 'pill-outline-green'}>
+                              <span className={pillClass}>
                                 {pillLabel}
                               </span>
                             </div>
@@ -3074,7 +3199,9 @@ export default function App() {
                                 <form className="edit-log-inline-form" onSubmit={e => handleUpdateLogSubmit(e, log)}>
                                   <div className="manual-form three-col-picker">
                                     <div>
-                                      <label>Date</label>
+                                      <label className="manual-field-label">
+                                        <span>Date</span>
+                                      </label>
                                       <input
                                         type="date"
                                         required
@@ -3084,7 +3211,9 @@ export default function App() {
                                       />
                                     </div>
                                     <div>
-                                      <label>Time In</label>
+                                      <label className="manual-field-label">
+                                        <span>Time In</span>
+                                      </label>
                                       <input
                                         type="time"
                                         required
@@ -3094,7 +3223,16 @@ export default function App() {
                                       />
                                     </div>
                                     <div>
-                                      <label>Time Out</label>
+                                      <label className="manual-field-label">
+                                        <span>Time Out</span>
+                                        {editLogEndTime && editLogStartTime && (
+                                          /official business|24h/i.test(editLogSessionType) && editLogEndTime === editLogStartTime ? (
+                                            <span className="overnight-inline-note">+1d (24h)</span>
+                                          ) : editLogEndTime < editLogStartTime ? (
+                                            <span className="overnight-inline-note">+1d overnight</span>
+                                          ) : null
+                                        )}
+                                      </label>
                                       <input
                                         type="time"
                                         required
@@ -3112,12 +3250,19 @@ export default function App() {
                                       onChange={e => {
                                         const val = e.target.value
                                         setEditLogSessionType(val)
-                                        setEditLogDeductLunch(val.includes('Full Day'))
+                                        if (/official business|24h/i.test(val)) {
+                                          setEditLogDeductLunch(false)
+                                          setEditLogEndTime(editLogStartTime)
+                                        } else {
+                                          setEditLogDeductLunch(val === 'Full Day (-1h Lunch)')
+                                        }
                                       }}
                                     >
                                       <option value="Full Day (-1h Lunch)">Full Day (-1h Lunch)</option>
+                                      <option value="Full Day (No Lunch)">Full Day (No Lunch)</option>
                                       <option value="Half Day (AM - No Lunch)">Half Day (AM - No Lunch)</option>
                                       <option value="Half Day (PM - No Lunch)">Half Day (PM - No Lunch)</option>
+                                      <option value="Official Business (24h)">Official Business (24h)</option>
                                       <option value="Morning (AM)">Morning (AM)</option>
                                       <option value="Afternoon (PM)">Afternoon (PM)</option>
                                     </select>
@@ -3170,11 +3315,23 @@ export default function App() {
                                       </div>
                                       <div>
                                         <span className="detail-lbl">Time Out:</span>{' '}
-                                        <strong>{log.timeOut ? new Date(log.timeOut).toLocaleTimeString() : 'In progress...'}</strong>
+                                        <strong>
+                                          {log.timeOut
+                                            ? `${new Date(log.timeOut).toLocaleTimeString()}${isOvernightShift(log) ? ' (+1d)' : ''}`
+                                            : 'In progress...'}
+                                        </strong>
                                       </div>
                                       <div>
                                         <span className="detail-lbl">Lunch Break:</span>{' '}
-                                        <span>{log.deductLunchBreak ? 'Auto-deducted 1h unpaid lunch' : 'No lunch deduction (Half Day)'}</span>
+                                        <span>
+                                          {log.deductLunchBreak
+                                            ? 'Auto-deducted 1h unpaid lunch'
+                                            : isBusiness24h
+                                            ? 'None (Official Business)'
+                                            : isFullDay
+                                            ? 'No lunch deduction'
+                                            : 'No lunch deduction (Half Day)'}
+                                        </span>
                                       </div>
                                     </>
                                   )}

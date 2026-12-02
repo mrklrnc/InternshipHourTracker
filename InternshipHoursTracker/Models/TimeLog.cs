@@ -3,6 +3,7 @@ using MongoDB.Bson.Serialization.Attributes;
 
 namespace InternshipHoursTracker.Models;
 
+[BsonIgnoreExtraElements]
 public class TimeLog
 {
     [BsonId]
@@ -22,7 +23,9 @@ public class TimeLog
 
     public bool DeductLunchBreak { get; set; }
 
-    public string? SessionType { get; set; } // e.g., "Morning", "Afternoon", "Full Day"
+    public bool IsOfficialBusiness24h { get; set; }
+
+    public string? SessionType { get; set; } // e.g., "Morning", "Afternoon", "Full Day", "Official Business (24h)"
 
     public double HoursLogged { get; set; }
 }

@@ -10,4 +10,5 @@
     <File Path="frontend/src/main.jsx" />
   </Folder>
   <Project Path="InternshipHoursTracker/InternshipHoursTracker.csproj" />
+  <Project Path="TestProject1/TestProject1.csproj" Id="7958e9d6-7df2-4144-96c9-4e2b2d915861" />
 </Solution>

@@ -119,13 +119,25 @@ public class TimeLogsController : ControllerBase
         return (true, null);
     }
 
+    private static bool IsOfficialBusinessSession(TimeLog log)
+    {
+        if (log.IsOfficialBusiness24h)
+            return true;
+
+        if (string.IsNullOrWhiteSpace(log.SessionType))
+            return false;
+
+        return log.SessionType.Contains("Official Business", StringComparison.OrdinalIgnoreCase)
+            || log.SessionType.Contains("24h", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static double CalculateHours(
         DateTime timeIn,
         DateTime timeOut,
         bool deductLunch,
-        string? workStartTime = "08:00",
-        string? workEndTime = "17:00",
-        int? tzOffsetMinutes = null)
+        string? workStartTime = null,
+        int? tzOffsetMinutes = null,
+        bool enforceStartSchedule = false)
     {
         // Convert UTC timestamps into the user's local timezone (defaulting to UTC+8 / Philippines if not provided)
         var offset = TimeSpan.FromMinutes(tzOffsetMinutes.HasValue ? -tzOffsetMinutes.Value : 480);
@@ -135,23 +147,13 @@ public class TimeLogsController : ControllerBase
         var effectiveIn = localIn;
         var effectiveOut = localOut;
 
-        if (TimeSpan.TryParse(workStartTime ?? "08:00", out var scheduleStart))
+        if (enforceStartSchedule && TimeSpan.TryParse(workStartTime ?? "08:00", out var scheduleStart))
         {
             var scheduledStartDateTime = localIn.Date.Add(scheduleStart);
-            // If user clocked in early (e.g. 7:30 AM before 8:00 AM), count only starting from 8:00 AM
-            if (effectiveIn < scheduledStartDateTime)
+            // For live punches, if user clocked in early (e.g. 7:30 AM before 8:00 AM), count starting from 8:00 AM
+            if (effectiveIn < scheduledStartDateTime && effectiveOut > scheduledStartDateTime)
             {
                 effectiveIn = scheduledStartDateTime;
-            }
-        }
-
-        if (TimeSpan.TryParse(workEndTime ?? "17:00", out var scheduleEnd))
-        {
-            var scheduledEndDateTime = localOut.Date.Add(scheduleEnd);
-            // Cap at official end of company shift (e.g. 5:00 PM) if same day
-            if (localOut.Date == localIn.Date && effectiveOut > scheduledEndDateTime)
-            {
-                effectiveOut = scheduledEndDateTime;
             }
         }
 
@@ -421,17 +423,16 @@ public class TimeLogsController : ControllerBase
                 activeLog.TimeIn,
                 activeLog.AmTimeOut.Value,
                 deductLunch: false,
-                user?.WorkStartTime ?? "08:00",
-                "12:00",
-                tzOffsetMinutes);
+                workStartTime: user?.WorkStartTime ?? "08:00",
+                tzOffsetMinutes: tzOffsetMinutes,
+                enforceStartSchedule: true);
 
             double afternoonHours = CalculateHours(
                 activeLog.PmTimeIn.Value,
                 timeOutTimestamp,
                 deductLunch: false,
-                "13:00",
-                user?.WorkEndTime ?? "17:00",
-                tzOffsetMinutes);
+                tzOffsetMinutes: tzOffsetMinutes,
+                enforceStartSchedule: false);
 
             activeLog.HoursLogged = Math.Round(morningHours + afternoonHours, 2);
         }
@@ -445,9 +446,9 @@ public class TimeLogsController : ControllerBase
                 activeLog.TimeIn,
                 activeLog.AmTimeOut.Value,
                 deductLunch: false,
-                user?.WorkStartTime ?? "08:00",
-                "12:00",
-                tzOffsetMinutes);
+                workStartTime: user?.WorkStartTime ?? "08:00",
+                tzOffsetMinutes: tzOffsetMinutes,
+                enforceStartSchedule: true);
         }
         // Case 3: Standard single session (continuous, with or without auto-deducted lunch)
         else
@@ -462,9 +463,9 @@ public class TimeLogsController : ControllerBase
                 activeLog.TimeIn,
                 timeOutTimestamp,
                 deductLunch,
-                user?.WorkStartTime,
-                user?.WorkEndTime,
-                tzOffsetMinutes);
+                workStartTime: user?.WorkStartTime,
+                tzOffsetMinutes: tzOffsetMinutes,
+                enforceStartSchedule: true);
         }
 
         await _mongoDbService.UpdateTimeLogAsync(activeLog.Id, activeLog);
@@ -482,10 +483,40 @@ public class TimeLogsController : ControllerBase
         if (authResult is not null)
             return authResult;
 
-        var user = await _mongoDbService.GetUserByIdAsync(newTimeLog.UserId);
-
-        if (newTimeLog.TimeOut.HasValue)
+        if (IsOfficialBusinessSession(newTimeLog))
         {
+            newTimeLog.IsOfficialBusiness24h = true;
+            newTimeLog.AmTimeOut = null;
+            newTimeLog.PmTimeIn = null;
+
+            if (newTimeLog.TimeOut.HasValue)
+            {
+                var (isValid, validationError) = ValidateShiftTimestamps(newTimeLog.TimeIn, newTimeLog.TimeOut.Value);
+                if (!isValid)
+                    return BadRequest(new { message = validationError });
+
+                newTimeLog.HoursLogged = CalculateHours(
+                    newTimeLog.TimeIn,
+                    newTimeLog.TimeOut.Value,
+                    newTimeLog.DeductLunchBreak,
+                    tzOffsetMinutes: tzOffsetMinutes,
+                    enforceStartSchedule: false);
+            }
+            else
+            {
+                newTimeLog.DeductLunchBreak = false;
+                newTimeLog.TimeOut = newTimeLog.TimeIn.AddHours(24);
+                newTimeLog.HoursLogged = 24.0;
+            }
+
+            newTimeLog.SessionType = Math.Abs(newTimeLog.HoursLogged - 24.0) < 0.01
+                ? "Official Business (24h)"
+                : "Official Business";
+        }
+        else if (newTimeLog.TimeOut.HasValue)
+        {
+            newTimeLog.IsOfficialBusiness24h = false;
+
             if (newTimeLog.AmTimeOut.HasValue && newTimeLog.PmTimeIn.HasValue)
             {
                 var (isValidAm, valErrAm) = ValidateShiftTimestamps(newTimeLog.TimeIn, newTimeLog.AmTimeOut.Value);
@@ -498,17 +529,15 @@ public class TimeLogsController : ControllerBase
                     newTimeLog.TimeIn,
                     newTimeLog.AmTimeOut.Value,
                     deductLunch: false,
-                    user?.WorkStartTime ?? "08:00",
-                    "12:00",
-                    tzOffsetMinutes);
+                    tzOffsetMinutes: tzOffsetMinutes,
+                    enforceStartSchedule: false);
 
                 double afternoonHours = CalculateHours(
                     newTimeLog.PmTimeIn.Value,
                     newTimeLog.TimeOut.Value,
                     deductLunch: false,
-                    "13:00",
-                    user?.WorkEndTime ?? "17:00",
-                    tzOffsetMinutes);
+                    tzOffsetMinutes: tzOffsetMinutes,
+                    enforceStartSchedule: false);
 
                 newTimeLog.HoursLogged = Math.Round(morningHours + afternoonHours, 2);
             }
@@ -522,9 +551,8 @@ public class TimeLogsController : ControllerBase
                     newTimeLog.TimeIn,
                     newTimeLog.TimeOut.Value,
                     newTimeLog.DeductLunchBreak,
-                    user?.WorkStartTime,
-                    user?.WorkEndTime,
-                    tzOffsetMinutes);
+                    tzOffsetMinutes: tzOffsetMinutes,
+                    enforceStartSchedule: false);
             }
         }
 
@@ -552,12 +580,43 @@ public class TimeLogsController : ControllerBase
         if (authResult is not null)
             return authResult;
 
-        var user = await _mongoDbService.GetUserByIdAsync(existingLog.UserId);
         updatedTimeLog.Id = existingLog.Id;
         updatedTimeLog.UserId = existingLog.UserId;
 
-        if (updatedTimeLog.TimeOut.HasValue)
+        if (IsOfficialBusinessSession(updatedTimeLog))
         {
+            updatedTimeLog.IsOfficialBusiness24h = true;
+            updatedTimeLog.AmTimeOut = null;
+            updatedTimeLog.PmTimeIn = null;
+
+            if (updatedTimeLog.TimeOut.HasValue)
+            {
+                var (isValid, validationError) = ValidateShiftTimestamps(updatedTimeLog.TimeIn, updatedTimeLog.TimeOut.Value);
+                if (!isValid)
+                    return BadRequest(new { message = validationError });
+
+                updatedTimeLog.HoursLogged = CalculateHours(
+                    updatedTimeLog.TimeIn,
+                    updatedTimeLog.TimeOut.Value,
+                    updatedTimeLog.DeductLunchBreak,
+                    tzOffsetMinutes: tzOffsetMinutes,
+                    enforceStartSchedule: false);
+            }
+            else
+            {
+                updatedTimeLog.DeductLunchBreak = false;
+                updatedTimeLog.TimeOut = updatedTimeLog.TimeIn.AddHours(24);
+                updatedTimeLog.HoursLogged = 24.0;
+            }
+
+            updatedTimeLog.SessionType = Math.Abs(updatedTimeLog.HoursLogged - 24.0) < 0.01
+                ? "Official Business (24h)"
+                : "Official Business";
+        }
+        else if (updatedTimeLog.TimeOut.HasValue)
+        {
+            updatedTimeLog.IsOfficialBusiness24h = false;
+
             if (updatedTimeLog.AmTimeOut.HasValue && updatedTimeLog.PmTimeIn.HasValue)
             {
                 var (isValidAm, valErrAm) = ValidateShiftTimestamps(updatedTimeLog.TimeIn, updatedTimeLog.AmTimeOut.Value);
@@ -570,17 +629,15 @@ public class TimeLogsController : ControllerBase
                     updatedTimeLog.TimeIn,
                     updatedTimeLog.AmTimeOut.Value,
                     deductLunch: false,
-                    user?.WorkStartTime ?? "08:00",
-                    "12:00",
-                    tzOffsetMinutes);
+                    tzOffsetMinutes: tzOffsetMinutes,
+                    enforceStartSchedule: false);
 
                 double afternoonHours = CalculateHours(
                     updatedTimeLog.PmTimeIn.Value,
                     updatedTimeLog.TimeOut.Value,
                     deductLunch: false,
-                    "13:00",
-                    user?.WorkEndTime ?? "17:00",
-                    tzOffsetMinutes);
+                    tzOffsetMinutes: tzOffsetMinutes,
+                    enforceStartSchedule: false);
 
                 updatedTimeLog.HoursLogged = Math.Round(morningHours + afternoonHours, 2);
             }
@@ -594,9 +651,8 @@ public class TimeLogsController : ControllerBase
                     updatedTimeLog.TimeIn,
                     updatedTimeLog.TimeOut.Value,
                     updatedTimeLog.DeductLunchBreak,
-                    user?.WorkStartTime,
-                    user?.WorkEndTime,
-                    tzOffsetMinutes);
+                    tzOffsetMinutes: tzOffsetMinutes,
+                    enforceStartSchedule: false);
             }
         }
 

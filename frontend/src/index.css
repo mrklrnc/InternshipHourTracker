@@ -346,7 +346,7 @@ form label {
 }
 
 .input-with-icon input,
-.manual-form input,
+.manual-form input:not([type="checkbox"]),
 .settings-input {
   width: 100%;
   padding: 0.8rem 2.6rem 0.8rem 2.65rem;
@@ -358,7 +358,7 @@ form label {
   outline: none;
 }
 
-.manual-form input,
+.manual-form input:not([type="checkbox"]),
 .settings-input {
   padding: 0.75rem 0.95rem;
   color-scheme: dark;
@@ -370,7 +370,7 @@ form label {
   max-width: 100%;
 }
 
-.manual-form input,
+.manual-form input:not([type="checkbox"]),
 .manual-form input[type="date"],
 .manual-form input[type="time"] {
   width: 100%;
@@ -384,6 +384,24 @@ form label {
 
 .manual-form.three-col-picker {
   grid-template-columns: 1.2fr 1fr 1fr;
+}
+
+.manual-form label.manual-field-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+  line-height: 1.25;
+  margin-top: 0;
+  margin-bottom: 0.42rem;
+}
+
+.overnight-inline-note {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #fbbf24;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 input[type="date"]::-webkit-calendar-picker-indicator,
@@ -1144,6 +1162,10 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   margin-bottom: 1.25rem;
 }
 
+.session-selector-grid.session-selector-grid-4 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 /* Custom Session Dropdown */
 .session-dropdown-container {
   position: relative;
@@ -1318,6 +1340,13 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   border: 1px solid rgba(59, 130, 246, 0.45);
   color: #ffffff;
   box-shadow: 0 0 20px rgba(59, 130, 246, 0.14);
+}
+
+.session-option-card.session-option-amber.selected {
+  background: linear-gradient(180deg, rgba(69, 26, 3, 0.55) 0%, rgba(30, 41, 59, 0.9) 100%);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fef3c7;
+  box-shadow: 0 0 20px rgba(245, 158, 11, 0.14);
 }
 
 .radio-circle {
@@ -1543,10 +1572,23 @@ button:active:not(:disabled) {
 .checkbox-row {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.55rem;
   font-size: 0.85rem;
   color: #94a3b8;
   cursor: pointer;
+  margin: 0;
+}
+
+.checkbox-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: #3b82f6;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 /* ==========================================
@@ -2002,6 +2044,16 @@ button:active:not(:disabled) {
   background: rgba(16, 185, 129, 0.12);
   border: 1px solid rgba(16, 185, 129, 0.35);
   color: #34d399;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.22rem 0.65rem;
+  border-radius: 999px;
+}
+
+.pill-outline-amber {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
   font-size: 0.75rem;
   font-weight: 600;
   padding: 0.22rem 0.65rem;
@@ -3042,6 +3094,23 @@ body.light-theme html {
   color: #1e3a8a;
 }
 
+.app-shell.light-mode .session-option-card.session-option-amber.selected {
+  background: #fffbeb;
+  border-color: #d97706;
+  color: #92400e;
+  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.1);
+}
+
+.app-shell.light-mode .pill-outline-amber {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #b45309;
+}
+
+.app-shell.light-mode .overnight-inline-note {
+  color: #d97706;
+}
+
 .app-shell.light-mode .session-option-card.selected .session-option-sub {
   color: #2563eb;
 }
@@ -3071,7 +3140,7 @@ body.light-theme html {
   color: #334155;
 }
 
-.app-shell.light-mode .manual-form input,
+.app-shell.light-mode .manual-form input:not([type="checkbox"]),
 .app-shell.light-mode .settings-input {
   background: #f8fafc;
   border-color: #cbd5e1;
@@ -3320,6 +3389,7 @@ body.light-theme html {
 
   .progress-web-layout,
   .session-selector-grid,
+  .session-selector-grid.session-selector-grid-4,
   .manual-form,
   .detail-grid,
   .profile-info-grid,
@@ -3419,15 +3489,17 @@ body.light-theme html {
     box-sizing: border-box;
   }
 
-  .manual-form label {
+  .manual-form label:not(.checkbox-row) {
     font-size: 0.76rem;
     font-weight: 600;
     color: #94a3b8;
     margin-bottom: 0.35rem;
-    display: block;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
   }
 
-  .manual-form input,
+  .manual-form input:not([type="checkbox"]),
   .manual-form input[type="date"],
   .manual-form input[type="time"],
   .session-select-input {
